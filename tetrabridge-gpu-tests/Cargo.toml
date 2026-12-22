@@ -1,0 +1,18 @@
+[package]
+name = "tetrabridge-gpu-tests"
+description = "GPU contract tests for tetrabridge"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+metal = ["cubecl/metal"]
+cuda = ["cubecl/cuda"]
+
+[dependencies]
+cubecl.workspace = true
+tetrabridge = { path = "../tetrabridge" }
