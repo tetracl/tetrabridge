@@ -1,0 +1,175 @@
+# Tetrabridge design
+
+## 1. Purpose
+
+Let Rust numerical libraries built together exchange typed, contiguous
+ranges of a CubeCL GPU allocation. The producer owns the storage. The
+consumer launches its own kernels. A solver may supply separate input
+and output ranges. The exchange must incur zero numerical copies and zero
+host staging. An algorithm may still permute data on the GPU.
+
+## 2. Glossary
+
+- Context means one explicitly shared CubeCL client domain in one process.
+- Allocation means the original storage, including physical padding.
+- Logical range means the elements the producer makes available.
+- Lease means permission from the owner to access a range for an operation.
+- Completion means the submitted work has finished using the borrowed ranges.
+
+## 3. Conventions
+
+Rust interfaces below are proposed signatures. Use a single resolved CubeCL
+runtime in each integration executable. Keep GPU backend selection with the
+application. Do not enable CubeCL CPU implicitly. Core dependencies exclude
+MPI, Tetraloma and Tetraleaf. Keep the CPU paths independent.
+
+Offsets and lengths are usize counts of scalar elements. Ranges are half-open.
+Check addition and byte conversion before narrowing to any kernel index type.
+No implicit precision conversions. Test f32 and u32 on Metal and CUDA, plus
+f64 on CUDA where supported. The transfer oracle compares bits, with zero
+tolerance. Error paths return Result before launching or altering a destination.
+Use distinct errors for wrong context, bounds, overflow, conflicting access,
+unsupported binding and runtime failure.
+
+## 4. Context and identity
+
+### Purpose
+
+Attach independent kernel libraries to one existing execution environment.
+
+### Interface
+
+```rust
+Context::from_cubecl(client: Client) -> Context
+Context::client(&self) -> &Client
+Context::compatible_with(&self, other: &Context) -> bool
+Context::sync(&self) -> Result<(), Error>
+AllocationId::new() -> AllocationId
+```
+
+### Behaviour and invariants
+
+Clone a context to share its identity. Give each independent construction a
+distinct token, even on the same GPU. Compatibility requires a shared token.
+Construct one allocation ID at the root and preserve it across every alias,
+including aliases created before the first export. Never derive identity
+from a raw address, device ordinal or a per-library counter. Give the
+two consumers the same context at construction. An adapter wrapping an
+existing client must verify it belongs to that context before exporting.
+
+Use one submitting thread and one ordered CubeCL stream for the first
+exchange. Context equality alone gives no execution ordering. Wait for
+completion before returning control to code that can reuse a borrowed
+range. A failed completion must prevent reuse until the owner can establish
+safety. Do not silently switch streams or synchronise by downloading data.
+
+### Out of scope
+
+Device discovery, cross-stream event management, interprocess handles,
+independently linked runtimes, general scheduling and a C ABI.
+
+## 5. Borrowed ranges
+
+### Purpose
+
+Pass a typed input or writable output to a GPU kernel without changing
+ownership, allocating replacement storage or exposing padding as data.
+
+### Interface
+
+```rust
+BufferView<'a, T>::len(&self) -> usize
+BufferView<'a, T>::offset(&self) -> usize
+BufferView<'a, T>::allocation_id(&self) -> AllocationId
+BufferView<'a, T>::context(&self) -> &Context
+BufferView<'a, T>::slice(&self, range: Range<usize>) -> Result<BufferView<'a, T>, Error>
+BufferViewMut<'a, T>::reborrow(&mut self) -> BufferViewMut<'_, T>
+BufferViewMut<'a, T>::as_read(&self) -> BufferView<'_, T>
+validate_pair<T>(ctx: &Context, src: &BufferView<'_, T>,
+                 dst: &BufferViewMut<'_, T>) -> Result<(), Error>
+```
+
+The owner adapter supplies the root handle, allocation ID, context, scalar
+type, logical length, physical capacity and lifetime. Use a private or
+unsafe constructor with documented proof obligations. Expose a checked
+binding containing the borrowed root handle, binding length and element
+offset to the kernel adapter. Writable views cannot be copied or cloned.
+
+### Behaviour and invariants
+
+Require offset + length <= logical length <= capacity. Verify the byte
+extent against the actual binding. A subview accumulates the parent offset
+once. Empty views at the end are valid and launch zero work. Never round
+a writable range up to a vector boundary. Require a compatible context for
+both views and disallow overlapping writes, including through shared handles.
+Two read-only accesses may overlap. Adjacent ranges do not overlap.
+
+An exclusive borrow of a wrapper cannot exclude a second shared wrapper.
+The producer must guarantee exclusion across all aliases for the lifetime
+of a writable lease, including pending GPU work. Until that is demonstrated,
+keep the foreign write boundary unsafe or reject the operation. Pair checks
+alone cannot prove global exclusion. A safe read export also needs protection
+against concurrent writers.
+
+Test lengths 0, 1, 15, 16, 17 and 101 with exact storage where possible and
+storage rounded up to 16 elements. Use at least one backing element for
+an empty binding. Include offset 3, logical length 101, capacity 112,
+end index 102, and usize::MAX + 1 as checked arithmetic cases.
+
+### Out of scope
+
+Owning buffers, arbitrary strides, multidimensional views, tiled quadrature
+fields, precision conversion, complex layouts and external device pointers.
+
+## 6. Consumer demonstration
+
+### Purpose
+
+Prove that a consumer can write a disjoint caller-owned result and that
+the producer can consume it again without a host round trip.
+
+### Interface
+
+```rust
+// In the integration fixture only
+fn round_trip(ctx: &Context, n: usize) -> Result<(), Error>
+```
+
+### Behaviour and invariants
+
+Use an isolated integration manifest and record the three source revisions,
+resolved CubeCL versions, backend and device with each run. First use a
+standalone producer, then Tetraloma. The producer generates values i + 1
+for i in 0..n. A Tetraleaf movement kernel reverses the order into another
+allocation. The producer reads the result on device and doubles each entry.
+The final expected value at i is 2 * (n - i). Check n = 0, 1, 15, 16, 17,
+101. Test offset 3 with n = 17 and guard values 777 outside the destination.
+Prepare indices and scratch before measurement.
+
+Count uploads and downloads from all participants between production and
+final verification. Check that the bound roots equal the supplied roots and
+that no allocation or copy is made by the adapter. Exclude fixture setup
+and the final verification download. Test invalid contexts, overflow and
+overlap with zero launches. A missing GPU is an unrun gate, never a pass.
+
+### Out of scope
+
+Full FMM evaluation, geometry conversion, MPI redistribution, benchmarks
+and solver performance claims.
+
+## 7. Protected paths
+
+No protected paths are declared for the bootstrap. The first milestone
+plan must identify any new guard and its executable check.
+
+## 8. Open questions
+
+- Which Rust toolchain, minimum supported version and licence should the
+  crate adopt before publication?
+- Can both consumers use CubeCL 0.11.4 unchanged after Tetraloma M26?
+  Test the shared dependency graph before choosing a common pin.
+- Which owner-side mechanism proves exclusion across shared Tetraloma
+  buffers and keeps allocations alive on asynchronous failure?
+- Which CubeCL instrumentation observes transfers outside Tetraleaf's
+  counters? Agree on evidence before accepting the residency test.
+- Should later versions add strided views or leave these to adapters?

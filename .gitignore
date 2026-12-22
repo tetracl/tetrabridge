@@ -1,0 +1,5 @@
+# Agent worktrees
+.claude/worktrees/
+
+# Rust build output
+/target/
