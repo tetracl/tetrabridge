@@ -6,6 +6,35 @@ use std::process::Command;
 use tetrabridge::{AllocationId, BufferView, BufferViewMut, Context, Error, Scalar, validate_pair};
 
 #[test]
+fn stub_server_smoke() {
+    let client = common::stub_client();
+    let handle = client.empty(64);
+    assert_eq!(handle.size(), 64);
+    assert_eq!(handle.size_in_used(), 64);
+    cubecl::future::reader::read_sync(client.sync()).expect("stub sync succeeds");
+}
+
+fn is_forbidden_pkg(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "mpi"
+            | "rsmpi"
+            | "tetraloma"
+            | "tetraleaf"
+            | "cubecl-cpu"
+            | "cubecl-cuda"
+            | "cubecl-hip"
+            | "cubecl-wgpu"
+            | "cubecl-metal"
+            | "cubecl-llvm"
+    ) || lower.starts_with("mpi-")
+        || lower.starts_with("rsmpi-")
+        || lower.starts_with("tetraloma-")
+        || lower.starts_with("tetraleaf-")
+}
+
+#[test]
 #[ignore = "pending M1.T1"]
 fn m1_core_dependency_graph() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
@@ -16,10 +45,12 @@ fn m1_core_dependency_graph() {
             "tetrabridge",
             "--edges",
             "normal,build",
+            "--target",
+            "all",
             "--prefix",
             "none",
             "--format",
-            "{p}",
+            "{p} [{f}]",
             "--offline",
             "--manifest-path",
         ])
@@ -32,49 +63,7 @@ fn m1_core_dependency_graph() {
         String::from_utf8_lossy(&tree.stderr)
     );
 
-    let forbidden = ["mpi", "tetraloma", "tetraleaf", "cubecl-cpu"];
-    for line in String::from_utf8_lossy(&tree.stdout).lines() {
-        let pkg = line.split_whitespace().next().unwrap_or("");
-        for needle in forbidden {
-            assert!(
-                !pkg.to_ascii_lowercase().contains(needle),
-                "forbidden core dependency `{pkg}` matched `{needle}`"
-            );
-        }
-    }
-
-    let meta_out = Command::new(env!("CARGO"))
-        .args([
-            "metadata",
-            "--format-version",
-            "1",
-            "--offline",
-            "--manifest-path",
-        ])
-        .arg(&manifest)
-        .output()
-        .expect("cargo metadata failed to spawn");
-    assert!(
-        meta_out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&meta_out.stderr)
-    );
-    let meta: serde_json::Value = serde_json::from_slice(&meta_out.stdout).expect("valid JSON");
-    let cubecl_id = meta["packages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"].as_str() == Some("cubecl"))
-        .expect("cubecl package")["id"]
-        .as_str()
-        .unwrap();
-    let cubecl_node = meta["resolve"]["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|n| n["id"].as_str() == Some(cubecl_id))
-        .expect("cubecl resolve node");
-    let backend_feats = [
+    let forbidden_feats = [
         "cpu",
         "cuda",
         "hip",
@@ -86,14 +75,32 @@ fn m1_core_dependency_graph() {
         "vulkan",
         "webgpu",
         "rocm",
+        "cubecl-cpu",
+        "cubecl-cuda",
+        "cubecl-hip",
+        "cubecl-wgpu",
+        "cubecl-metal",
     ];
-    for feat in cubecl_node["features"].as_array().unwrap() {
-        let feat = feat.as_str().unwrap();
-        assert!(
-            !backend_feats.contains(&feat),
-            "cubecl core dependency must not enable backend feature `{feat}`"
-        );
+
+    let mut saw_cubecl = false;
+    for line in String::from_utf8_lossy(&tree.stdout).lines() {
+        let pkg = line.split_whitespace().next().unwrap_or("");
+        assert!(!is_forbidden_pkg(pkg), "forbidden core dependency `{pkg}`");
+        if pkg == "cubecl" {
+            saw_cubecl = true;
+            if let Some((_, rest)) = line.split_once('[')
+                && let Some((feats, _)) = rest.split_once(']')
+            {
+                for feat in feats.split(',').map(str::trim).filter(|f| !f.is_empty()) {
+                    assert!(
+                        !forbidden_feats.contains(&feat),
+                        "cubecl core dependency must not enable backend feature `{feat}`"
+                    );
+                }
+            }
+        }
     }
+    assert!(saw_cubecl, "expected cubecl in tetrabridge dependency tree");
 }
 
 fn check_exact_and_padded<T: Scalar>(ctx: &Context) {
@@ -102,43 +109,31 @@ fn check_exact_and_padded<T: Scalar>(ctx: &Context) {
         let padded_cap = logical_len.div_ceil(16).max(1) * 16;
         let mut exact_h = ctx.client().empty(exact_cap * T::BYTE_SIZE);
         let mut padded_h = ctx.client().empty(padded_cap * T::BYTE_SIZE);
+        let exact_id = AllocationId::new();
+        let padded_id = AllocationId::new();
 
+        // SAFETY: un-offset handles belong to `ctx`, stay live for the view, and have no writers.
         let exact = unsafe {
-            BufferView::<T>::from_handle(ctx, &exact_h, AllocationId::new(), logical_len, exact_cap)
+            BufferView::<T>::from_handle(ctx, &exact_h, exact_id, logical_len, exact_cap)
         }
         .expect("exact view");
+        // SAFETY: un-offset handle belongs to `ctx`, stays live for the view, and has no writers.
         let padded = unsafe {
-            BufferView::<T>::from_handle(
-                ctx,
-                &padded_h,
-                AllocationId::new(),
-                logical_len,
-                padded_cap,
-            )
+            BufferView::<T>::from_handle(ctx, &padded_h, padded_id, logical_len, padded_cap)
         }
         .expect("padded view");
         assert_eq!(exact.len(), logical_len);
         assert_eq!(padded.len(), logical_len);
         assert_eq!(exact.is_empty(), logical_len == 0);
 
+        // SAFETY: read views above are no longer used; handles are uniquely owned for writable views.
         let exact_mut = unsafe {
-            BufferViewMut::<T>::from_handle(
-                ctx,
-                &mut exact_h,
-                AllocationId::new(),
-                logical_len,
-                exact_cap,
-            )
+            BufferViewMut::<T>::from_handle(ctx, &mut exact_h, exact_id, logical_len, exact_cap)
         }
         .expect("exact mut");
+        // SAFETY: read views above are no longer used; handles are uniquely owned for writable views.
         let padded_mut = unsafe {
-            BufferViewMut::<T>::from_handle(
-                ctx,
-                &mut padded_h,
-                AllocationId::new(),
-                logical_len,
-                padded_cap,
-            )
+            BufferViewMut::<T>::from_handle(ctx, &mut padded_h, padded_id, logical_len, padded_cap)
         }
         .expect("padded mut");
         assert_eq!(exact_mut.len(), logical_len);
@@ -161,6 +156,7 @@ fn m1_nested_view_preserves_id_and_offset() {
     let ctx = Context::from_cubecl(common::stub_client());
     let handle = ctx.client().empty(112 * f32::BYTE_SIZE);
     let id = AllocationId::new();
+    // SAFETY: un-offset handle belongs to `ctx`, stays live for the view, and has no writers.
     let root = unsafe { BufferView::<f32>::from_handle(&ctx, &handle, id, 101, 112) }.unwrap();
     let nested = root.slice(3..101).unwrap().slice(0..17).unwrap();
     assert_eq!(nested.allocation_id(), id);
@@ -173,6 +169,7 @@ fn m1_nested_view_preserves_id_and_offset() {
 fn m1_bounds_error_past_logical_length() {
     let ctx = Context::from_cubecl(common::stub_client());
     let handle = ctx.client().empty(112 * f32::BYTE_SIZE);
+    // SAFETY: un-offset handle belongs to `ctx`, stays live for the view, and has no writers.
     let root =
         unsafe { BufferView::<f32>::from_handle(&ctx, &handle, AllocationId::new(), 101, 112) }
             .unwrap();
@@ -185,6 +182,7 @@ fn m1_bounds_error_past_logical_length() {
 fn m1_overflow_error_at_usize_max() {
     let ctx = Context::from_cubecl(common::stub_client());
     let handle = ctx.client().empty(16 * f32::BYTE_SIZE);
+    // SAFETY: un-offset handle belongs to `ctx`, stays live for the view, and has no writers.
     let root =
         unsafe { BufferView::<f32>::from_handle(&ctx, &handle, AllocationId::new(), 16, 16) }
             .unwrap();
@@ -198,10 +196,13 @@ fn m1_aliased_write_conflict_rejected() {
     let root = ctx.client().empty(32 * f32::BYTE_SIZE);
     let mut alias = root.clone();
     let id = AllocationId::new();
+    // SAFETY: test constructs an intentional alias pair without launching any GPU work
+    // to verify `validate_pair` rejects overlapping writes before any launch.
     let src = unsafe { BufferView::<f32>::from_handle(&ctx, &root, id, 32, 32) }
         .unwrap()
         .slice(0..16)
         .unwrap();
+    // SAFETY: no kernel is launched; `dst` is only passed to `validate_pair` to test rejection.
     let mut dst_root =
         unsafe { BufferViewMut::<f32>::from_handle(&ctx, &mut alias, id, 32, 32) }.unwrap();
     let dst = dst_root.slice_mut(15..17).unwrap();

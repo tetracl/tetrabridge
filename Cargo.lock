@@ -3686,7 +3686,6 @@ dependencies = [
  "cubecl-common",
  "cubecl-environment",
  "cubecl-runtime",
- "serde_json",
  "trybuild",
 ]
 

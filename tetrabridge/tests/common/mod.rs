@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use cubecl::bytes::Bytes;
 use cubecl::client::Client;
@@ -29,16 +29,12 @@ use cubecl_runtime::storage::{
 static NEXT_STUB_DEVICE: AtomicU16 = AtomicU16::new(1);
 
 /// Create an isolated host-only CubeCL `Client` backed by `StubServer` (no `cubecl-cpu`).
+///
+/// Mock limits: `empty` returns independent handles per descriptor, `read` returns empty
+/// bytes (do not call `Client::read_one` on stub handles), and `launch` is a no-op.
 pub fn stub_client() -> Client {
-    stub_client_with_sync_flag().0
-}
-
-/// Create an isolated host-only CubeCL `Client` with a flag to inject `sync` failures.
-pub fn stub_client_with_sync_flag() -> (Client, Arc<AtomicBool>) {
     let device_id = DeviceId::new(0x7F00, NEXT_STUB_DEVICE.fetch_add(1, Ordering::Relaxed));
-    let fail_sync = Arc::new(AtomicBool::new(false));
-    let server = StubServer::new(device_id, Arc::clone(&fail_sync));
-    (Client::init(device_id, server), fail_sync)
+    Client::init(device_id, StubServer::new(device_id))
 }
 
 #[derive(Debug)]
@@ -55,7 +51,10 @@ impl MemoryLayoutPolicy for StubLayoutPolicy {
         let layouts = descriptors
             .iter()
             .map(|d| {
-                let bytes = (d.shape.iter().product::<usize>() * d.elem_size) as u64;
+                let elems = d.shape.iter().try_fold(1usize, |a, &x| a.checked_mul(x));
+                let bytes = elems
+                    .and_then(|n| n.checked_mul(d.elem_size))
+                    .expect("stub layout size overflow") as u64;
                 total = total.saturating_add(bytes);
                 let mut strides = vec![1usize; d.shape.len()];
                 for i in (0..d.shape.len().saturating_sub(1)).rev() {
@@ -98,11 +97,10 @@ impl ComputeStorage for StubStorage {
 #[derive(Debug)]
 pub struct StubServer {
     utilities: Arc<ServerUtilities>,
-    fail_sync: Arc<AtomicBool>,
 }
 
 impl StubServer {
-    fn new(device_id: DeviceId, fail_sync: Arc<AtomicBool>) -> Self {
+    fn new(device_id: DeviceId) -> Self {
         let hardware = HardwareProperties {
             load_width: 128,
             vector_register_count: None,
@@ -138,14 +136,13 @@ impl StubServer {
         );
         Self {
             utilities: Arc::new(utilities),
-            fail_sync,
         }
     }
 }
 
 impl DeviceService for StubServer {
     fn init(device_id: DeviceId) -> Self {
-        Self::new(device_id, Arc::new(AtomicBool::new(false)))
+        Self::new(device_id)
     }
     fn utilities(&self) -> ServerUtilitiesHandle {
         self.utilities.clone()
@@ -178,14 +175,7 @@ impl Server for StubServer {
     }
     fn write(&mut self, _: Vec<(CopyDescriptor, Bytes)>, _: StreamId) {}
     fn sync(&mut self, _: Vec<BufferBinding>, _: StreamId) -> DynFut<Result<(), ServerError>> {
-        if self.fail_sync.load(Ordering::Acquire) {
-            Box::pin(core::future::ready(Err(ServerError::Generic {
-                reason: "injected stub sync failure".into(),
-                backtrace: BackTrace::capture(),
-            })))
-        } else {
-            Box::pin(core::future::ready(Ok(())))
-        }
+        Box::pin(core::future::ready(Ok(())))
     }
     fn check(&mut self, _: Vec<BufferBinding>, _: StreamId) -> Result<(), ServerError> {
         Ok(())
