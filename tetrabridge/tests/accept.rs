@@ -15,23 +15,21 @@ fn stub_server_smoke() {
 }
 
 fn is_forbidden_pkg(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "mpi"
-            | "rsmpi"
-            | "tetraloma"
-            | "tetraleaf"
-            | "cubecl-cpu"
-            | "cubecl-cuda"
-            | "cubecl-hip"
-            | "cubecl-wgpu"
-            | "cubecl-metal"
-            | "cubecl-llvm"
-    ) || lower.starts_with("mpi-")
-        || lower.starts_with("rsmpi-")
-        || lower.starts_with("tetraloma-")
-        || lower.starts_with("tetraleaf-")
+    let normalized = name.to_ascii_lowercase().replace('_', "-");
+    normalized.starts_with("tetraloma")
+        || normalized.starts_with("tetraleaf")
+        || normalized
+            .split('-')
+            .any(|part| matches!(part, "mpi" | "rsmpi"))
+        || matches!(
+            normalized.as_str(),
+            "cubecl-cpu"
+                | "cubecl-cuda"
+                | "cubecl-hip"
+                | "cubecl-wgpu"
+                | "cubecl-metal"
+                | "cubecl-llvm"
+        )
 }
 
 #[test]
@@ -51,7 +49,7 @@ fn m1_core_dependency_graph() {
             "none",
             "--format",
             "{p} [{f}]",
-            "--offline",
+            "--frozen",
             "--manifest-path",
         ])
         .arg(&manifest)
@@ -187,6 +185,8 @@ fn m1_overflow_error_at_usize_max() {
         unsafe { BufferView::<f32>::from_handle(&ctx, &handle, AllocationId::new(), 16, 16) }
             .unwrap();
     let shifted = root.slice(1..16).unwrap();
+    // `slice` must compute absolute indices with checked addition before bounds checking,
+    // so `offset (1) + start (usize::MAX - 1) = usize::MAX` plus length `1` returns `Overflow`.
     assert_eq!(
         shifted.slice((usize::MAX - 1)..usize::MAX).unwrap_err(),
         Error::Overflow

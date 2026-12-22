@@ -90,8 +90,8 @@ impl<'a, T: Scalar> BufferViewMut<'a, T> {
     /// # Safety
     /// - `handle` must be an un-offset root handle that remains live on `context`'s server for `'a`.
     /// - `allocation_id` must identify the root allocation across all aliases.
-    /// - The owner must guarantee exclusive access across all aliases (including
-    ///   pending GPU work) for `'a`.
+    /// - Before any kernel launch or memory access through this view, the owner must guarantee
+    ///   exclusive access across all aliases (including pending GPU work) for `'a`.
     pub unsafe fn from_handle(
         _context: &'a Context,
         _handle: &'a mut Handle,
