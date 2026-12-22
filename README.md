@@ -26,3 +26,12 @@ M3 tests both consumers after Tetraloma M26.
 Keep consumer changes in their own repositories. Integration fixtures
 use explicit checkout revisions in a separate test application so the
 published library never depends on either consumer.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
