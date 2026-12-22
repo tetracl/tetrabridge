@@ -69,10 +69,6 @@ impl<'a, T: Scalar> BufferView<'a, T> {
         todo!("implemented in M1.T3")
     }
 
-    pub fn subview(&self, _offset: usize, _len: usize) -> Result<Self, Error> {
-        todo!("implemented in M1.T3")
-    }
-
     pub fn binding(&self) -> Result<BufferBinding<'_, T>, Error> {
         todo!("implemented in M1.T3")
     }

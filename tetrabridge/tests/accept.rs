@@ -186,7 +186,11 @@ fn m1_overflow_error_at_usize_max() {
     let root =
         unsafe { BufferView::<f32>::from_handle(&ctx, &handle, AllocationId::new(), 16, 16) }
             .unwrap();
-    assert_eq!(root.subview(usize::MAX, 1).unwrap_err(), Error::Overflow);
+    let shifted = root.slice(1..16).unwrap();
+    assert_eq!(
+        shifted.slice((usize::MAX - 1)..usize::MAX).unwrap_err(),
+        Error::Overflow
+    );
 }
 
 #[test]
