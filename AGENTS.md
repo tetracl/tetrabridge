@@ -151,9 +151,9 @@ stated reason.
 
 | Tier | Command |
 | --- | --- |
-| quick | |
-| full | |
-| milestone | |
+| quick | `cargo test -p tetrabridge --lib --tests` |
+| full | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --all-targets && cargo test --workspace --doc` |
+| milestone | `full` on host, plus `cargo test -p tetrabridge-gpu-tests --test accept_gpu --features metal` on local Mac Metal (outside the sandbox) and `cargo test -p tetrabridge-gpu-tests --test accept_gpu --features cuda` on `a4000` |
 
 If a tier is not filled in, stop and ask. Do not invent the checks.
 

@@ -1,0 +1,17 @@
+[package]
+name = "tetrabridge"
+description = "Zero-copy exchange of borrowed CubeCL GPU buffer ranges across Rust numerical libraries"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cubecl.workspace = true
+
+[dev-dependencies]
+cubecl-common.workspace = true
+cubecl-environment.workspace = true
+cubecl-runtime.workspace = true
+trybuild.workspace = true

@@ -1,0 +1,17 @@
+[workspace]
+members = ["tetrabridge", "tetrabridge-gpu-tests"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tetracl/tetrabridge"
+
+[workspace.dependencies]
+cubecl = { version = "=0.11.4", default-features = false, features = ["std"] }
+cubecl-common = { version = "=0.11.4", default-features = false }
+cubecl-environment = { version = "=0.11.4", default-features = false }
+cubecl-runtime = { version = "=0.11.4", default-features = false }
+trybuild = "1"
