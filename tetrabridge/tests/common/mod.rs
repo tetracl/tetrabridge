@@ -71,7 +71,7 @@ impl StubControl {
         *self.next_sync.lock().unwrap() = outcome;
     }
 
-    /// The `sync`, `read` and `write` calls that reached the server, with their streams.
+    /// The `sync`, `read`, `write` and `launch` calls that reached the server, with their streams.
     pub fn calls(&self) -> Vec<(&'static str, StreamId)> {
         self.calls.lock().unwrap().clone()
     }
@@ -273,9 +273,10 @@ impl Server for StubServer {
         _: Box<dyn CubeKernel>,
         _: CubeCount,
         _: KernelArguments,
-        _: StreamId,
+        stream: StreamId,
         _: LaunchMode,
     ) {
+        self.control.record("launch", stream);
     }
     fn flush(&mut self, _: StreamId) -> Result<(), ServerError> {
         Ok(())

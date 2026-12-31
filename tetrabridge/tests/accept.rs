@@ -190,7 +190,6 @@ fn m1_overflow_error_at_usize_max() {
 }
 
 #[test]
-#[ignore = "pending M1.T4"]
 fn m1_aliased_write_conflict_rejected() {
     let ctx = Context::from_cubecl(common::stub_client());
     let root = ctx.client().empty(32 * f32::BYTE_SIZE);
