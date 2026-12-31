@@ -331,6 +331,9 @@ impl<'a, T: Scalar> BufferViewMut<'a, T> {
 /// Element `i` of the view is element [`offset`](Self::offset)` + i` of [`handle`](Self::handle),
 /// and the kernel needs the first [`binding_len`](Self::binding_len) elements of the handle.
 ///
+/// The adapter must launch on the thread that made the context. This is checked when the binding
+/// is made, not when it is used, see [`Context`].
+///
 /// The adapter must keep the kernel inside the view: it launches over [`len`](Self::len) elements,
 /// none if the view is empty, and passes the offset and that length to the kernel. Nothing else
 /// does this. CubeCL takes the length of a buffer from the used size of the handle, whatever

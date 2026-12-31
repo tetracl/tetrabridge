@@ -37,11 +37,12 @@ impl AllocationId {
 /// A context belongs to the thread that made it: that thread submits all work, on one CubeCL
 /// stream. By default CubeCL gives each thread its own stream, and [`sync`](Self::sync) covers
 /// the stream it is called on only. `sync`, [`validate_pair`](crate::validate_pair) and the
-/// bindings of a view therefore refuse other threads. Work submitted through
-/// [`client`](Self::client) without them is not checked.
+/// methods that make a binding of a view therefore refuse other threads. The launch itself is
+/// not checked: a binding can be moved to another thread, and [`client`](Self::client) submits
+/// from any thread. `sync` then reports success without covering that work.
 ///
-/// The thread is checked, but the stream cannot be seen. `sync` therefore reports success for
-/// the wrong stream if the stream changes on the same thread:
+/// The stream is not checked either. All of these calls succeed, and `sync` covers the wrong
+/// stream, if the stream changes on the same thread:
 /// through a scoped override such as CubeCL's `Stream::enter`, through `Client::set_stream`, or
 /// between tasks under the `per-task` stream policy. Do not use these with a context.
 #[derive(Clone)]

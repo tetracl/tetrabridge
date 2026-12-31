@@ -45,18 +45,23 @@ fn m1_context_identity_same_gpu() {
 
     // On the same device, so only the identity tells the contexts apart.
     assert_eq!(ctx.client().service_id(), independent.client().service_id());
-    let src = independent.client().empty(64);
+    let (own, foreign) = (ctx.client().empty(64), independent.client().empty(64));
     let mut dst = ctx.client().empty(64);
-    // SAFETY: both are root handles of their contexts, and no kernel is launched.
-    let (src, dst) = unsafe {
+    // SAFETY: all are root handles of their contexts, and no kernel is launched.
+    let (own, foreign, dst) = unsafe {
         (
-            BufferView::<u32>::from_handle(&independent, &src, AllocationId::new(), 16, 16)
+            BufferView::<u32>::from_handle(&ctx, &own, AllocationId::new(), 16, 16).unwrap(),
+            BufferView::<u32>::from_handle(&independent, &foreign, AllocationId::new(), 16, 16)
                 .unwrap(),
             BufferViewMut::<u32>::from_handle(&cloned, &mut dst, AllocationId::new(), 16, 16)
                 .unwrap(),
         )
     };
-    assert_eq!(validate_pair(&ctx, &src, &dst), Err(Error::WrongContext));
+    assert_eq!(validate_pair(&ctx, &own, &dst), Ok(()));
+    assert_eq!(
+        validate_pair(&ctx, &foreign, &dst),
+        Err(Error::WrongContext)
+    );
     cloned.sync().expect("sync on the device");
 }
 
