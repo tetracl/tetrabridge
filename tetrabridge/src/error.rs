@@ -6,8 +6,9 @@ use core::fmt;
 pub enum Error {
     /// Two resources do not share a compatible [`Context`](crate::Context).
     WrongContext,
-    /// Work was launched or synchronised on a thread other than the one that made the
-    /// [`Context`](crate::Context). The context stays usable on its own thread.
+    /// A binding, a pair check or a synchronisation was requested on a thread other than the one
+    /// that made the [`Context`](crate::Context). Nothing was launched or waited for, and the
+    /// context stays usable on its own thread.
     WrongThread,
     /// A requested range exceeds logical length or backing capacity.
     ///

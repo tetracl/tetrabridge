@@ -5,9 +5,7 @@ error[E0277]: `*const ()` cannot be sent between threads safely
   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `*const ()` cannot be sent between threads safely
   |
   = help: within `BufferBinding<'static, f32>`, the trait `Send` is not implemented for `*const ()`
-  = note: required because it appears within the type `(&'static [f32], *const ())`
-note: required because it appears within the type `PhantomData<(&'static [f32], *const ())>`
- --> $RUST/core/src/marker.rs
+  = note: required because it appears within the type `[*const (); 0]`
 note: required because it appears within the type `BufferBinding<'static, f32>`
  --> src/view.rs
   |
@@ -26,9 +24,7 @@ error[E0277]: `*const ()` cannot be shared between threads safely
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `*const ()` cannot be shared between threads safely
    |
    = help: within `BufferBinding<'static, f32>`, the trait `Sync` is not implemented for `*const ()`
-   = note: required because it appears within the type `(&'static [f32], *const ())`
-note: required because it appears within the type `PhantomData<(&'static [f32], *const ())>`
-  --> $RUST/core/src/marker.rs
+   = note: required because it appears within the type `[*const (); 0]`
 note: required because it appears within the type `BufferBinding<'static, f32>`
   --> src/view.rs
    |
@@ -47,9 +43,7 @@ error[E0277]: `*const ()` cannot be sent between threads safely
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `*const ()` cannot be sent between threads safely
    |
    = help: within `BufferBindingMut<'static, f32>`, the trait `Send` is not implemented for `*const ()`
-   = note: required because it appears within the type `(&'static mut [f32], *const ())`
-note: required because it appears within the type `PhantomData<(&'static mut [f32], *const ())>`
-  --> $RUST/core/src/marker.rs
+   = note: required because it appears within the type `[*const (); 0]`
 note: required because it appears within the type `BufferBindingMut<'static, f32>`
   --> src/view.rs
    |
@@ -68,9 +62,7 @@ error[E0277]: `*const ()` cannot be shared between threads safely
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `*const ()` cannot be shared between threads safely
    |
    = help: within `BufferBindingMut<'static, f32>`, the trait `Sync` is not implemented for `*const ()`
-   = note: required because it appears within the type `(&'static mut [f32], *const ())`
-note: required because it appears within the type `PhantomData<(&'static mut [f32], *const ())>`
-  --> $RUST/core/src/marker.rs
+   = note: required because it appears within the type `[*const (); 0]`
 note: required because it appears within the type `BufferBindingMut<'static, f32>`
   --> src/view.rs
    |

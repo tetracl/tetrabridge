@@ -221,6 +221,7 @@ fn m1_aliased_write_conflict_rejected() {
 fn m1_view_lifetime_compile_fail() {
     // Sorted. A fixture that is missing here or in the directory is an error.
     let fixtures = [
+        "binding_mut_not_copy_or_clone.rs",
         "bindings_do_not_convert.rs",
         "bindings_stay_on_their_thread.rs",
         "derived_view_escapes_reborrow.rs",

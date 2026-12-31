@@ -286,14 +286,14 @@ fn bindings_from_another_thread_are_refused_and_do_not_poison() {
     assert_eq!(ctx.sync(), Ok(()));
 }
 
-#[test]
-fn kernel_handles_end_where_the_binding_ends() {
+fn check_kernel_handles<T: Scalar>() {
+    let size = T::BYTE_SIZE;
     let ctx = context();
     for capacity in [101, 112] {
-        let handle = ctx.client().empty(capacity * 4);
-        let mut output = ctx.client().empty(capacity * 4);
-        let root = view::<f32>(&ctx, &handle, 101, capacity).unwrap();
-        let mut root_mut = view_mut::<f32>(&ctx, &mut output, 101, capacity).unwrap();
+        let handle = ctx.client().empty(capacity * size);
+        let mut output = ctx.client().empty(capacity * size);
+        let root = view::<T>(&ctx, &handle, 101, capacity).unwrap();
+        let mut root_mut = view_mut::<T>(&ctx, &mut output, 101, capacity).unwrap();
         // A whole view, one inside, and empty ones at the start, inside and at the end.
         for (range, elements) in [
             (0..101, 101),
@@ -310,12 +310,19 @@ fn kernel_handles_end_where_the_binding_ends() {
                 (write.kernel_handle(), write.handle(), write.binding_len()),
             ] {
                 assert_eq!(binding_len, elements);
-                assert_eq!(kernel.size_in_used(), elements as u64 * 4);
+                assert_eq!(kernel.size_in_used(), (elements * size) as u64);
                 assert_eq!(memory_id(&kernel), memory_id(root));
                 assert_eq!(kernel.offset_start, Some(0));
                 // The root handle itself keeps its length.
-                assert_eq!(root.size_in_used(), capacity as u64 * 4);
+                assert_eq!(root.size_in_used(), (capacity * size) as u64);
             }
         }
     }
+}
+
+#[test]
+fn kernel_handles_end_where_the_binding_ends() {
+    check_kernel_handles::<f32>();
+    check_kernel_handles::<f64>();
+    check_kernel_handles::<u32>();
 }

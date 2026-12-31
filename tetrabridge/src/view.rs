@@ -343,8 +343,8 @@ impl<'a, T: Scalar> BufferViewMut<'a, T> {
 #[derive(Debug)]
 pub struct BufferBinding<'a, T: Scalar> {
     root: RootRange<'a>,
-    /// The raw pointer makes the type neither `Send` nor `Sync`.
-    _marker: PhantomData<(&'a [T], *const ())>,
+    _thread: NotSendOrSync,
+    _marker: PhantomData<&'a [T]>,
 }
 
 /// Checked binding of a [`BufferViewMut`], for a kernel that writes it.
@@ -354,9 +354,15 @@ pub struct BufferBinding<'a, T: Scalar> {
 #[derive(Debug)]
 pub struct BufferBindingMut<'a, T: Scalar> {
     root: RootRange<'a>,
-    /// The raw pointer makes the type neither `Send` nor `Sync`.
-    _marker: PhantomData<(&'a mut [T], *const ())>,
+    _thread: NotSendOrSync,
+    _marker: PhantomData<&'a mut [T]>,
 }
+
+/// Takes no space, and keeps a type that has it as a field on its thread.
+///
+/// It is no `PhantomData`, because the compile-fail tests would then record an error that points
+/// into `core` and differs with the installed Rust components.
+type NotSendOrSync = [*const (); 0];
 
 /// The position of a view in its root allocation, as a kernel needs it.
 #[derive(Clone, Copy, Debug)]
@@ -374,6 +380,7 @@ macro_rules! binding_methods {
             fn from_root(root: RootRange<'a>) -> Self {
                 Self {
                     root,
+                    _thread: [],
                     _marker: PhantomData,
                 }
             }
