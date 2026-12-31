@@ -9,7 +9,7 @@ use tetrabridge::{AllocationId, BufferView, BufferViewMut, Context, Error, Scala
 fn stub_server_smoke() {
     let client = common::stub_client();
     let handle = client.empty(64);
-    assert_eq!(handle.size(), 64);
+    assert_eq!(handle.size(), 256, "padded like a real allocation");
     assert_eq!(handle.size_in_used(), 64);
     cubecl::future::reader::read_sync(client.sync()).expect("stub sync succeeds");
 }
@@ -140,7 +140,6 @@ fn check_exact_and_padded<T: Scalar>(ctx: &Context) {
 }
 
 #[test]
-#[ignore = "pending M1.T3"]
 fn m1_logical_length_exact_and_padded() {
     let ctx = Context::from_cubecl(common::stub_client());
     check_exact_and_padded::<f32>(&ctx);
@@ -149,7 +148,6 @@ fn m1_logical_length_exact_and_padded() {
 }
 
 #[test]
-#[ignore = "pending M1.T3"]
 fn m1_nested_view_preserves_id_and_offset() {
     let ctx = Context::from_cubecl(common::stub_client());
     let handle = ctx.client().empty(112 * f32::BYTE_SIZE);
@@ -163,7 +161,6 @@ fn m1_nested_view_preserves_id_and_offset() {
 }
 
 #[test]
-#[ignore = "pending M1.T3"]
 fn m1_bounds_error_past_logical_length() {
     let ctx = Context::from_cubecl(common::stub_client());
     let handle = ctx.client().empty(112 * f32::BYTE_SIZE);
@@ -176,7 +173,6 @@ fn m1_bounds_error_past_logical_length() {
 }
 
 #[test]
-#[ignore = "pending M1.T3"]
 fn m1_overflow_error_at_usize_max() {
     let ctx = Context::from_cubecl(common::stub_client());
     let handle = ctx.client().empty(16 * f32::BYTE_SIZE);

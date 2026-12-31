@@ -1,4 +1,4 @@
-use tetrabridge::Context;
+use tetrabridge::{AllocationId, BufferView, BufferViewMut, Context, Error, Scalar};
 
 fn gpu_client() -> cubecl::client::Client {
     #[cfg(feature = "cuda")]
@@ -39,6 +39,47 @@ fn m1_context_identity_same_gpu() {
     assert!(!ctx.compatible_with(&independent));
     assert!(!independent.compatible_with(&ctx));
     cloned.sync().expect("sync on the device");
+}
+
+fn check_real_allocations<T: Scalar>(ctx: &Context) {
+    for len in [0usize, 1, 15, 16, 17, 101] {
+        let (exact, padded) = (len.max(1), len.max(1).next_multiple_of(16));
+        for capacity in [exact, padded] {
+            let mut handle = ctx.client().empty(capacity * T::BYTE_SIZE);
+            let id = AllocationId::new();
+            // SAFETY: the handle is a root handle of `ctx`, nothing else uses it, and no kernel
+            // is launched, so no element is read or written.
+            unsafe {
+                let view = BufferView::<T>::from_handle(ctx, &handle, id, len, capacity).unwrap();
+                assert_eq!(view.len(), len);
+                assert_eq!(view.binding().unwrap().binding_len(), len.max(1));
+                // The device rounds the allocation up, but the excess is not capacity.
+                assert_eq!(
+                    BufferView::<T>::from_handle(ctx, &handle, id, len, capacity + 1).unwrap_err(),
+                    Error::OutOfBounds {
+                        offset: 0,
+                        len: capacity + 1,
+                        limit: capacity
+                    }
+                );
+                let view = BufferViewMut::<T>::from_handle(ctx, &mut handle, id, len, capacity);
+                assert_eq!(view.unwrap().len(), len);
+            }
+        }
+    }
+}
+
+#[test]
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "needs a GPU: enable the feature metal or cuda"
+)]
+fn views_accept_real_exact_and_padded_allocations() {
+    let ctx = Context::from_cubecl(gpu_client());
+    check_real_allocations::<f32>(&ctx);
+    check_real_allocations::<u32>(&ctx);
+    #[cfg(feature = "cuda")]
+    check_real_allocations::<f64>(&ctx);
 }
 
 /// The feature `metal` runs on CubeCL's native Metal runtime, as in the consumers,

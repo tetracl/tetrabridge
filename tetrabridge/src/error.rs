@@ -7,15 +7,18 @@ pub enum Error {
     /// Two resources do not share a compatible [`Context`](crate::Context).
     WrongContext,
     /// A requested range exceeds logical length or backing capacity.
+    ///
+    /// Indices are elements counted from the start of the allocation, not of a subview.
     OutOfBounds {
         /// First element of the requested range.
         offset: usize,
         /// Number of elements requested.
         len: usize,
-        /// Number of elements available.
+        /// First element past the available range.
         limit: usize,
     },
-    /// Element or byte arithmetic overflowed, or an index does not fit its narrower type.
+    /// Element or byte arithmetic overflowed, an index does not fit its narrower type, or a range
+    /// ends before it starts.
     Overflow,
     /// Overlapping accesses to the same allocation with at least one writer.
     ConflictingAccess,
@@ -32,10 +35,10 @@ impl fmt::Display for Error {
             Self::WrongContext => f.write_str("resources do not share a compatible context"),
             Self::OutOfBounds { offset, len, limit } => write!(
                 f,
-                "range of {len} elements at offset {offset} exceeds the limit of {limit} elements"
+                "range of {len} elements at offset {offset} exceeds the limit at element {limit}"
             ),
             Self::Overflow => {
-                f.write_str("element or byte count exceeds the range of its integer type")
+                f.write_str("element or byte arithmetic leaves the range of its integer type")
             }
             Self::ConflictingAccess => {
                 f.write_str("overlapping accesses to one allocation with at least one writer")
@@ -84,7 +87,7 @@ mod tests {
         let [_, bounds, _, _, binding, runtime] = one_of_each();
         assert_eq!(
             bounds.to_string(),
-            "range of 99 elements at offset 3 exceeds the limit of 101 elements"
+            "range of 99 elements at offset 3 exceeds the limit at element 101"
         );
         assert!(binding.to_string().ends_with(": host buffer"));
         assert!(runtime.to_string().ends_with(": device lost"));
