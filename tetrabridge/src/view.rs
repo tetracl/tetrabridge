@@ -88,6 +88,13 @@ impl<'a> Span<'a> {
         })
     }
 
+    /// Whether both spans have an element of one allocation in common.
+    fn overlaps(&self, other: &Span<'_>) -> bool {
+        self.allocation_id == other.allocation_id
+            && self.offset.max(other.offset)
+                < (self.offset + self.len).min(other.offset + other.len)
+    }
+
     fn binding<T: Scalar>(&self) -> Result<BufferBinding<'a, T>, Error> {
         self.context.ensure_not_failed()?;
         let binding_len = (self.offset + self.len).max(1);
@@ -386,11 +393,30 @@ impl<'a, T: Scalar> BufferBinding<'a, T> {
     }
 }
 
-/// Validate that `src` and `dst` belong to `ctx` and do not conflict on overlapping writes.
+/// Check that a kernel on `ctx` may read `src` and write `dst`, before it is launched.
+///
+/// Adjacent ranges, empty ranges and ranges of different allocations never conflict. The
+/// allocation is recognised by its [`AllocationId`], so all aliases must carry the same one.
+///
+/// This checks one pair only. It says nothing about other views of the same allocation or
+/// about pending work: exclusive access for the writer stays an obligation of the owner, see
+/// [`BufferViewMut::from_handle`].
+///
+/// # Errors
+/// - [`Error::WrongContext`] if `src` or `dst` belongs to a context not compatible with `ctx`.
+/// - [`Error::RuntimeFailure`] if a completion on the context has failed.
+/// - [`Error::ConflictingAccess`] if the ranges overlap in one allocation.
 pub fn validate_pair<T: Scalar>(
-    _ctx: &Context,
-    _src: &BufferView<'_, T>,
-    _dst: &BufferViewMut<'_, T>,
+    ctx: &Context,
+    src: &BufferView<'_, T>,
+    dst: &BufferViewMut<'_, T>,
 ) -> Result<(), Error> {
-    todo!("implemented in M1.T4")
+    if !ctx.compatible_with(src.context()) || !ctx.compatible_with(dst.context()) {
+        return Err(Error::WrongContext);
+    }
+    ctx.ensure_not_failed()?;
+    if src.span.overlaps(&dst.span) {
+        return Err(Error::ConflictingAccess);
+    }
+    Ok(())
 }
