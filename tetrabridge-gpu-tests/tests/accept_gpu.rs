@@ -1,9 +1,16 @@
 use cubecl::prelude::*;
 use cubecl::server::Handle;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tetrabridge::{
     AllocationId, BufferBinding, BufferView, BufferViewMut, Context, Error, Scalar, validate_pair,
 };
+
+/// Let one test at a time use the GPU, so that no other test disturbs a time measurement.
+fn exclusive_gpu() -> MutexGuard<'static, ()> {
+    static GPU: Mutex<()> = Mutex::new(());
+    GPU.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn gpu_client() -> cubecl::client::Client {
     #[cfg(feature = "cuda")]
@@ -35,6 +42,7 @@ fn gpu_client() -> cubecl::client::Client {
     ignore = "needs a GPU: enable the feature metal or cuda"
 )]
 fn m1_context_identity_same_gpu() {
+    let _gpu = exclusive_gpu();
     let ctx = Context::from_cubecl(gpu_client());
     let cloned = ctx.clone();
     let independent = Context::from_cubecl(gpu_client());
@@ -100,6 +108,7 @@ fn check_real_allocations<T: Scalar>(ctx: &Context) {
     ignore = "needs a GPU: enable the feature metal or cuda"
 )]
 fn views_accept_real_exact_and_padded_allocations() {
+    let _gpu = exclusive_gpu();
     let ctx = Context::from_cubecl(gpu_client());
     check_real_allocations::<f32>(&ctx);
     check_real_allocations::<u32>(&ctx);
@@ -112,6 +121,7 @@ fn views_accept_real_exact_and_padded_allocations() {
 #[cfg(all(feature = "metal", not(feature = "cuda")))]
 #[test]
 fn metal_is_the_native_runtime() {
+    let _gpu = exclusive_gpu();
     let client = gpu_client();
     assert_eq!(client.name(), "metal");
     cubecl::future::reader::read_sync(client.sync()).expect("sync on the Metal device");
@@ -246,6 +256,7 @@ fn check_aliases<T: Scalar + Numeric + CubeElement>(ctx: &Context) {
     ignore = "needs a GPU: enable the feature metal or cuda"
 )]
 fn a_kernel_writes_exactly_the_bound_view() {
+    let _gpu = exclusive_gpu();
     let ctx = Context::from_cubecl(gpu_client());
     check_kernel_writes_only_the_view::<f32>(&ctx);
     check_kernel_writes_only_the_view::<u32>(&ctx);
@@ -259,6 +270,7 @@ fn a_kernel_writes_exactly_the_bound_view() {
     ignore = "needs a GPU: enable the feature metal or cuda"
 )]
 fn aliases_of_one_allocation_are_kept_apart() {
+    let _gpu = exclusive_gpu();
     let ctx = Context::from_cubecl(gpu_client());
     check_aliases::<f32>(&ctx);
     check_aliases::<u32>(&ctx);
@@ -283,6 +295,7 @@ fn spin(out: &mut [u32], rounds: u32) {
     ignore = "needs a GPU: enable the feature metal or cuda"
 )]
 fn sync_waits_for_the_kernel() {
+    let _gpu = exclusive_gpu();
     let ctx = Context::from_cubecl(gpu_client());
     let handle = ctx.client().create_from_slice(u32::as_bytes(&[1; 64]));
     let launch = |rounds| {
@@ -302,8 +315,12 @@ fn sync_waits_for_the_kernel() {
     let long = Duration::from_millis(200);
     let (rounds, waiting_read) = (20..31)
         .map(|power| {
-            launch(1 << power);
-            (1 << power, read())
+            // The shorter of two times, because a delay from outside makes a time longer.
+            let times = [(); 2].map(|()| {
+                launch(1 << power);
+                read()
+            });
+            (1 << power, times[0].min(times[1]))
         })
         .find(|(_, time)| *time >= long)
         .expect("a kernel that runs long enough");
@@ -334,6 +351,7 @@ fn read_far_outside(src: &[u32], out: &mut [u32], mega_elements: u32) {
 #[cfg(feature = "cuda")]
 #[test]
 fn a_device_fault_is_reported_and_blocks_reuse() {
+    let _gpu = exclusive_gpu();
     const CHILD: &str = "TETRABRIDGE_TEST_FAULT";
     if std::env::var_os(CHILD).is_none() {
         let name = "a_device_fault_is_reported_and_blocks_reuse";
@@ -345,7 +363,9 @@ fn a_device_fault_is_reported_and_blocks_reuse() {
         let output = String::from_utf8_lossy(&child.stdout);
         assert!(
             child.status.success() && output.contains("1 passed"),
-            "{output}"
+            "{}\n{output}\n{}",
+            child.status,
+            String::from_utf8_lossy(&child.stderr)
         );
         return;
     }
@@ -371,10 +391,16 @@ fn a_device_fault_is_reported_and_blocks_reuse() {
         );
     }
     let failure = ctx.sync().unwrap_err();
-    assert!(matches!(failure, Error::RuntimeFailure(_)), "{failure:?}");
+    // CUDA_ERROR_ILLEGAL_ADDRESS, so it is this fault and not another failure.
+    let illegal_address =
+        |error: &Error| matches!(error, Error::RuntimeFailure(why) if why.contains("status 700"));
+    assert!(illegal_address(&failure), "{failure:?}");
     assert_eq!(ctx.sync(), Err(failure.clone()));
     assert_eq!(view.binding().unwrap_err(), failure);
-    // CubeCL keeps the fault, so a new context on this device does not help.
-    let fresh = Context::from_cubecl(ctx.client().clone());
-    assert!(matches!(fresh.sync(), Err(Error::RuntimeFailure(_))));
+    // The device is lost and not only the stream, so a new context on another thread, which has a
+    // stream of its own, does not help.
+    let client = ctx.client().clone();
+    let fresh = std::thread::spawn(|| Context::from_cubecl(client).sync());
+    let fresh = fresh.join().unwrap().unwrap_err();
+    assert!(illegal_address(&fresh), "{fresh:?}");
 }
