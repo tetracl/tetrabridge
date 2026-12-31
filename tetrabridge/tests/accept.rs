@@ -33,7 +33,6 @@ fn is_forbidden_pkg(name: &str) -> bool {
 }
 
 #[test]
-#[ignore = "pending M1.T1"]
 fn m1_core_dependency_graph() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let tree = Command::new(env!("CARGO"))
@@ -43,6 +42,7 @@ fn m1_core_dependency_graph() {
             "tetrabridge",
             "--edges",
             "normal,build",
+            "--all-features",
             "--target",
             "all",
             "--prefix",

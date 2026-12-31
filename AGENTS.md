@@ -163,6 +163,7 @@ A change of behaviour here stops the task; ask first.
 
 | Path | What must not change | Check |
 | --- | --- | --- |
+| `Cargo.toml`, `Cargo.lock`, `tetrabridge/Cargo.toml` | The normal and build dependency graph of `tetrabridge` has no MPI, Tetraloma, Tetraleaf or CubeCL CPU, and no CubeCL backend feature, optional ones included | `cargo test -p tetrabridge --test accept m1_core_dependency_graph` |
 
 ## Lessons
 
