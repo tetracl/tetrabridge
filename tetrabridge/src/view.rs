@@ -138,7 +138,9 @@ impl<'a, T: Scalar> BufferView<'a, T> {
     ///   to its one ordered stream. Being on the same device is not enough.
     /// - `allocation_id` must identify the root allocation across all aliases.
     /// - The first `logical_len` elements must hold valid values of type `T` when they are read.
-    /// - No concurrent writer (host or pending GPU work) may mutate `0..logical_len` for `'a`.
+    /// - No writer (host or pending GPU work, through any alias) may change an element from the
+    ///   launch or access that reads it through this view, or through any view or binding derived
+    ///   from it, until that read has completed. Other elements may be written meanwhile.
     ///
     /// # Errors
     /// - [`Error::RuntimeFailure`] if a completion on `context` has failed.
@@ -238,10 +240,10 @@ impl<'a, T: Scalar> BufferViewMut<'a, T> {
     ///   to its one ordered stream. Being on the same device is not enough.
     /// - `allocation_id` must identify the root allocation across all aliases.
     /// - The elements read through this view must hold valid values of type `T`.
-    /// - Before any kernel launch or memory access through this view or a slice of it, the owner
-    ///   must guarantee exclusive access to the elements accessed, across all aliases and pending
-    ///   GPU work, until the access has completed. Adjacent elements may be in use elsewhere. The
-    ///   borrow of `handle` does not exclude a clone of it.
+    /// - Before any kernel launch or memory access through this view, or through any view or
+    ///   binding derived from it, the owner must guarantee exclusive access to the elements
+    ///   accessed, across all aliases and pending GPU work, until the access has completed. Other
+    ///   elements may be in use meanwhile. The borrow of `handle` does not exclude a clone of it.
     ///
     /// # Errors
     /// As for [`BufferView::from_handle`].
@@ -333,8 +335,8 @@ impl<'a, T: Scalar> BufferViewMut<'a, T> {
 /// does this. CubeCL takes the length of a buffer from the used size of the handle, whatever
 /// length the buffer argument was given. An adapter can shorten its clone of the handle by
 /// `size_in_used() - binding_len * BYTE_SIZE` bytes with `Handle::offset_end`, so that the kernel
-/// sees `binding_len` as the length of the buffer. This is no protection: with CubeCL 0.11.4 on
-/// Metal, a kernel still writes past that length, also in a checked launch.
+/// sees `binding_len` as the length of the buffer. Do not take this for protection on any backend:
+/// with CubeCL 0.11.4 on Metal, a kernel still writes past that length, also in a checked launch.
 #[derive(Debug)]
 pub struct BufferBinding<'a, T: Scalar> {
     handle: &'a Handle,
