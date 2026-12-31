@@ -277,18 +277,52 @@ fn bindings_from_another_thread_are_refused_and_do_not_poison() {
     let mut write = view_mut::<f32>(&ctx, &mut dst, 16, 16).unwrap();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            for refused in [
-                read.binding().unwrap_err(),
-                write.binding_mut().unwrap_err(),
-            ] {
-                assert!(
-                    matches!(&refused, Error::RuntimeFailure(reason) if reason.contains("thread")),
-                    "got {refused:?}"
-                );
-            }
+            assert_eq!(read.binding().unwrap_err(), Error::WrongThread);
+            assert_eq!(write.binding_mut().unwrap_err(), Error::WrongThread);
         });
     });
     assert!(read.binding().is_ok());
     assert!(write.binding_mut().is_ok());
     assert_eq!(ctx.sync(), Ok(()));
+}
+
+fn check_kernel_handles<T: Scalar>() {
+    let size = T::BYTE_SIZE;
+    let ctx = context();
+    for capacity in [101, 112] {
+        let handle = ctx.client().empty(capacity * size);
+        let mut output = ctx.client().empty(capacity * size);
+        let root = view::<T>(&ctx, &handle, 101, capacity).unwrap();
+        let mut root_mut = view_mut::<T>(&ctx, &mut output, 101, capacity).unwrap();
+        // A whole view, one inside, and empty ones at the start, inside and at the end.
+        for (range, elements) in [
+            (0..101, 101),
+            (3..20, 20),
+            (0..0, 1),
+            (5..5, 5),
+            (101..101, 101),
+        ] {
+            let part = root.slice(range.clone()).unwrap();
+            let mut part_mut = root_mut.slice_mut(range).unwrap();
+            let (read, write) = (part.binding().unwrap(), part_mut.binding_mut().unwrap());
+            for (kernel, root, binding_len) in [
+                (read.kernel_handle(), read.handle(), read.binding_len()),
+                (write.kernel_handle(), write.handle(), write.binding_len()),
+            ] {
+                assert_eq!(binding_len, elements);
+                assert_eq!(kernel.size_in_used(), (elements * size) as u64);
+                assert_eq!(memory_id(&kernel), memory_id(root));
+                assert_eq!(kernel.offset_start, Some(0));
+                // The root handle itself keeps its length.
+                assert_eq!(root.size_in_used(), (capacity * size) as u64);
+            }
+        }
+    }
+}
+
+#[test]
+fn kernel_handles_end_where_the_binding_ends() {
+    check_kernel_handles::<f32>();
+    check_kernel_handles::<f64>();
+    check_kernel_handles::<u32>();
 }

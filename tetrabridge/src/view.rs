@@ -95,7 +95,8 @@ impl<'a> Span<'a> {
                 < (self.offset + self.len).min(other.offset + other.len)
     }
 
-    fn binding<T: Scalar>(&self) -> Result<BufferBinding<'a, T>, Error> {
+    /// The range to bind for this span, if a launch is possible on this thread.
+    fn root_range(&self) -> Result<RootRange<'a>, Error> {
         self.context.ensure_usable_here()?;
         let binding_len = (self.offset + self.len).max(1);
         if binding_len > self.capacity {
@@ -103,12 +104,11 @@ impl<'a> Span<'a> {
                 "an empty binding needs at least one backing element".into(),
             ));
         }
-        Ok(BufferBinding {
+        Ok(RootRange {
             handle: self.handle,
             binding_len,
             offset: self.offset,
             len: self.len,
-            _marker: PhantomData,
         })
     }
 }
@@ -212,11 +212,11 @@ impl<'a, T: Scalar> BufferView<'a, T> {
     /// Export the root handle and the position of the view in it, for a kernel launch.
     ///
     /// # Errors
-    /// - [`Error::RuntimeFailure`] if a completion on the context has failed, or on a thread other
-    ///   than the one that made the context.
+    /// - [`Error::RuntimeFailure`] if a completion on the context has failed.
+    /// - [`Error::WrongThread`] on a thread other than the one that made the context.
     /// - [`Error::UnsupportedBinding`] if the view is empty and its allocation has no element.
     pub fn binding(&self) -> Result<BufferBinding<'_, T>, Error> {
-        self.span.binding()
+        self.span.root_range().map(BufferBinding::from_root)
     }
 }
 
@@ -321,86 +321,145 @@ impl<'a, T: Scalar> BufferViewMut<'a, T> {
     ///
     /// # Errors
     /// As for [`BufferView::binding`].
-    pub fn binding_mut(&mut self) -> Result<BufferBinding<'_, T>, Error> {
-        self.span.binding()
+    pub fn binding_mut(&mut self) -> Result<BufferBindingMut<'_, T>, Error> {
+        self.span.root_range().map(BufferBindingMut::from_root)
     }
 }
 
-/// Checked root-handle binding exported to a CubeCL kernel adapter.
+/// Checked binding of a [`BufferView`], for a kernel that reads it.
 ///
-/// Element `i` of the view is element [`offset`](Self::offset)` + i` of [`handle`](Self::handle),
-/// and the kernel needs the first [`binding_len`](Self::binding_len) elements of the handle.
-///
-/// The adapter must launch on the thread that made the context. This is checked when the binding
-/// is made, not when it is used, see [`Context`].
+/// Element `i` of the view is element [`offset`](Self::offset)` + i` of the root allocation. The
+/// kernel gets [`kernel_handle`](Self::kernel_handle), which ends where the view ends.
 ///
 /// The adapter must keep the kernel inside the view: it launches over [`len`](Self::len) elements,
 /// none if the view is empty, and passes the offset and that length to the kernel. Nothing else
-/// does this. CubeCL takes the length of a buffer from the used size of the handle, whatever
-/// length the buffer argument was given. An adapter can shorten its clone of the handle by
-/// `size_in_used() - binding_len * BYTE_SIZE` bytes with `Handle::offset_end`, so that the kernel
-/// sees `binding_len` as the length of the buffer. Do not take this for protection on any backend:
-/// with CubeCL 0.11.4 on Metal and CUDA, a kernel still writes past that length, also in a checked
-/// launch.
+/// does this. The kernel also sees the elements before the view, and the length of the buffer is
+/// no protection on any backend: with CubeCL 0.11.4 on Metal and CUDA, a kernel still writes past
+/// it, also in a checked launch.
+///
+/// A binding stays on the thread that made it, which is the thread of the [`Context`]. It is no
+/// [`BufferBindingMut`], so it cannot be passed where an adapter expects an output. Both
+/// guarantees end at the handles it returns, see [`handle`](Self::handle).
 #[derive(Debug)]
 pub struct BufferBinding<'a, T: Scalar> {
+    root: RootRange<'a>,
+    _thread: NotSendOrSync,
+    _marker: PhantomData<&'a [T]>,
+}
+
+/// Checked binding of a [`BufferViewMut`], for a kernel that writes it.
+///
+/// It is used like a [`BufferBinding`], whose docs also apply here, but neither type converts to
+/// the other.
+#[derive(Debug)]
+pub struct BufferBindingMut<'a, T: Scalar> {
+    root: RootRange<'a>,
+    _thread: NotSendOrSync,
+    _marker: PhantomData<&'a mut [T]>,
+}
+
+/// Takes no space, and keeps a type that has it as a field on its thread.
+///
+/// It is no `PhantomData`, because the compile-fail tests would then record an error that points
+/// into `core` and differs with the installed Rust components.
+type NotSendOrSync = [*const (); 0];
+
+/// The position of a view in its root allocation, as a kernel needs it.
+#[derive(Clone, Copy, Debug)]
+struct RootRange<'a> {
     handle: &'a Handle,
     binding_len: usize,
     offset: usize,
     len: usize,
-    _marker: PhantomData<&'a [T]>,
 }
 
-impl<'a, T: Scalar> BufferBinding<'a, T> {
-    /// Root handle of the allocation. It starts at element 0 and may end in padding.
-    #[must_use]
-    pub fn handle(&self) -> &'a Handle {
-        self.handle
-    }
+/// The methods that both binding types have.
+macro_rules! binding_methods {
+    ($binding:ident) => {
+        impl<'a, T: Scalar> $binding<'a, T> {
+            fn from_root(root: RootRange<'a>) -> Self {
+                Self {
+                    root,
+                    _thread: [],
+                    _marker: PhantomData,
+                }
+            }
 
-    /// Number of elements to bind, counted from the start of the allocation.
-    ///
-    /// The binding ends where the view ends, and does not reach padding or later elements. The
-    /// one exception is an empty view at offset 0: it binds one element, which no kernel may
-    /// access.
-    #[must_use]
-    pub fn binding_len(&self) -> usize {
-        self.binding_len
-    }
+            /// Root handle of the allocation. It starts at element 0 and may end in padding.
+            ///
+            /// The handle, and every clone of it, is free of the guarantees of this type: it can go
+            /// to another thread, a clone outlives the borrow, and nothing tells whether it may be
+            /// written. Pass it straight to a launch on this thread, and do not store it.
+            #[must_use]
+            pub fn handle(&self) -> &'a Handle {
+                self.root.handle
+            }
 
-    /// First element of the view, counted from the start of the allocation.
-    #[must_use]
-    pub fn offset(&self) -> usize {
-        self.offset
-    }
+            /// Clone of the root handle that ends at [`binding_len`](Self::binding_len).
+            ///
+            /// CubeCL takes the length of a kernel's buffer from the handle, whatever length the
+            /// buffer argument was given. With this handle the kernel sees `binding_len`. For an
+            /// empty view at offset 0 that is one element, which no kernel may access.
+            ///
+            /// The limits of [`handle`](Self::handle) apply: pass it straight to a launch on this
+            /// thread, and do not store it.
+            #[must_use]
+            pub fn kernel_handle(&self) -> Handle {
+                let handle = self.root.handle.clone();
+                // The view was checked against the used part of the handle, so this cannot
+                // underflow. `offset_end` adds to the padding that the handle already leaves out.
+                let rest = handle.size_in_used() - (self.root.binding_len * T::BYTE_SIZE) as u64;
+                handle.offset_end(rest)
+            }
 
-    /// Number of elements in the view: how many a kernel may access, from the offset on.
-    ///
-    /// Do not compute it from the binding length, which counts one element for an empty view at
-    /// offset 0.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.len
-    }
+            /// Number of elements to bind, counted from the start of the allocation.
+            ///
+            /// The binding ends where the view ends, and does not reach padding or later elements.
+            /// The one exception is an empty view at offset 0: it binds one element, which no
+            /// kernel may access.
+            #[must_use]
+            pub fn binding_len(&self) -> usize {
+                self.root.binding_len
+            }
 
-    /// Return whether the view has no elements, so that it launches no work.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
+            /// First element of the view, counted from the start of the allocation.
+            #[must_use]
+            pub fn offset(&self) -> usize {
+                self.root.offset
+            }
 
-    /// [`offset`](Self::offset) as the kernel index type `I`.
-    ///
-    /// Succeeds only if [`binding_len`](Self::binding_len) fits in `I` too, so that no index
-    /// into the binding overflows in the kernel.
-    ///
-    /// # Errors
-    /// [`Error::Overflow`] if the offset or the binding length does not fit in `I`.
-    pub fn offset_as<I: TryFrom<usize>>(&self) -> Result<I, Error> {
-        narrow_index::<I>(self.binding_len)?;
-        narrow_index(self.offset)
-    }
+            /// Number of elements in the view: how many a kernel may access, from the offset on.
+            ///
+            /// Do not compute it from the binding length, which counts one element for an empty
+            /// view at offset 0.
+            #[must_use]
+            pub fn len(&self) -> usize {
+                self.root.len
+            }
+
+            /// Return whether the view has no elements, so that it launches no work.
+            #[must_use]
+            pub fn is_empty(&self) -> bool {
+                self.root.len == 0
+            }
+
+            /// [`offset`](Self::offset) as the kernel index type `I`.
+            ///
+            /// Succeeds only if [`binding_len`](Self::binding_len) fits in `I` too, so that no
+            /// index into the binding overflows in the kernel.
+            ///
+            /// # Errors
+            /// [`Error::Overflow`] if the offset or the binding length does not fit in `I`.
+            pub fn offset_as<I: TryFrom<usize>>(&self) -> Result<I, Error> {
+                narrow_index::<I>(self.root.binding_len)?;
+                narrow_index(self.root.offset)
+            }
+        }
+    };
 }
+
+binding_methods!(BufferBinding);
+binding_methods!(BufferBindingMut);
 
 /// Check that a kernel on `ctx` may read `src` and write `dst`, before it is launched.
 ///
@@ -413,8 +472,8 @@ impl<'a, T: Scalar> BufferBinding<'a, T> {
 ///
 /// # Errors
 /// - [`Error::WrongContext`] if `src` or `dst` belongs to a context not compatible with `ctx`.
-/// - [`Error::RuntimeFailure`] if a completion on the context has failed, or on a thread other
-///   than the one that made the context.
+/// - [`Error::RuntimeFailure`] if a completion on the context has failed.
+/// - [`Error::WrongThread`] on a thread other than the one that made the context.
 /// - [`Error::ConflictingAccess`] if the ranges overlap in one allocation.
 pub fn validate_pair<T: Scalar>(
     ctx: &Context,

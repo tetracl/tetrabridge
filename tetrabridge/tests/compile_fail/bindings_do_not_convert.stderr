@@ -1,0 +1,79 @@
+error[E0308]: mismatched types
+  --> tests/compile_fail/bindings_do_not_convert.rs:11:11
+   |
+11 |     write(input);
+   |     ----- ^^^^^ expected `BufferBindingMut<'_, f32>`, found `BufferBinding<'_, f32>`
+   |     |
+   |     arguments to this function are incorrect
+   |
+   = note: expected struct `BufferBindingMut<'_, f32>`
+              found struct `BufferBinding<'_, f32>`
+note: function defined here
+  --> tests/compile_fail/bindings_do_not_convert.rs:6:4
+   |
+ 6 | fn write(_: BufferBindingMut<'_, f32>) {}
+   |    ^^^^^ ----------------------------
+
+error[E0308]: mismatched types
+  --> tests/compile_fail/bindings_do_not_convert.rs:15:10
+   |
+15 |     read(output);
+   |     ---- ^^^^^^ expected `BufferBinding<'_, f32>`, found `BufferBindingMut<'_, f32>`
+   |     |
+   |     arguments to this function are incorrect
+   |
+   = note: expected struct `BufferBinding<'_, f32>`
+              found struct `BufferBindingMut<'_, f32>`
+note: function defined here
+  --> tests/compile_fail/bindings_do_not_convert.rs:5:4
+   |
+ 5 | fn read(_: BufferBinding<'_, f32>) {}
+   |    ^^^^ -------------------------
+
+error[E0277]: the trait bound `BufferBindingMut<'_, f32>: From<BufferBinding<'_, f32>>` is not satisfied
+  --> tests/compile_fail/bindings_do_not_convert.rs:19:17
+   |
+19 |     write(input.into());
+   |                 ^^^^ the trait `From<BufferBinding<'_, f32>>` is not implemented for `BufferBindingMut<'_, f32>`
+   |
+   = note: required for `BufferBinding<'_, f32>` to implement `Into<BufferBindingMut<'_, f32>>`
+
+error[E0277]: the trait bound `BufferBinding<'_, f32>: From<BufferBindingMut<'_, f32>>` is not satisfied
+  --> tests/compile_fail/bindings_do_not_convert.rs:23:17
+   |
+23 |     read(output.into());
+   |                 ^^^^ the trait `From<BufferBindingMut<'_, f32>>` is not implemented for `BufferBinding<'_, f32>`
+   |
+   = note: required for `BufferBindingMut<'_, f32>` to implement `Into<BufferBinding<'_, f32>>`
+
+error[E0308]: mismatched types
+  --> tests/compile_fail/bindings_do_not_convert.rs:27:15
+   |
+27 |     write_ref(&input);
+   |     --------- ^^^^^^ expected `&BufferBindingMut<'_, f32>`, found `&BufferBinding<'_, f32>`
+   |     |
+   |     arguments to this function are incorrect
+   |
+   = note: expected reference `&BufferBindingMut<'_, f32>`
+              found reference `&BufferBinding<'_, f32>`
+note: function defined here
+  --> tests/compile_fail/bindings_do_not_convert.rs:8:4
+   |
+ 8 | fn write_ref(_: &BufferBindingMut<'_, f32>) {}
+   |    ^^^^^^^^^ -----------------------------
+
+error[E0308]: mismatched types
+  --> tests/compile_fail/bindings_do_not_convert.rs:31:14
+   |
+31 |     read_ref(&output);
+   |     -------- ^^^^^^^ expected `&BufferBinding<'_, f32>`, found `&BufferBindingMut<'_, f32>`
+   |     |
+   |     arguments to this function are incorrect
+   |
+   = note: expected reference `&BufferBinding<'_, f32>`
+              found reference `&BufferBindingMut<'_, f32>`
+note: function defined here
+  --> tests/compile_fail/bindings_do_not_convert.rs:7:4
+   |
+ 7 | fn read_ref(_: &BufferBinding<'_, f32>) {}
+   |    ^^^^^^^^ --------------------------
