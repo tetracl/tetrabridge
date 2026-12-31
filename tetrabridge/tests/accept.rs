@@ -219,5 +219,18 @@ fn m1_aliased_write_conflict_rejected() {
 
 #[test]
 fn m1_view_lifetime_compile_fail() {
-    trybuild::TestCases::new().compile_fail("tests/compile_fail/*.rs");
+    let cases = trybuild::TestCases::new();
+    // By name, so that a missing fixture is an error.
+    for fixture in [
+        "derived_view_escapes_reborrow",
+        "scalar_is_sealed",
+        "view_escapes_owner",
+        "view_mut_escapes_owner",
+        "view_mut_exclusive",
+        "view_mut_needs_exclusive_handle",
+        "view_mut_not_copy_or_clone",
+        "view_outlives_handle",
+    ] {
+        cases.compile_fail(format!("tests/compile_fail/{fixture}.rs"));
+    }
 }

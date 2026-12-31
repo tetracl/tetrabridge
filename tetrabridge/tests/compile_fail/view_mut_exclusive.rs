@@ -1,5 +1,6 @@
 //! While a view derived from a writable view is in use, the writable view is not.
-use tetrabridge::BufferViewMut;
+use cubecl::server::Handle;
+use tetrabridge::{AllocationId, BufferView, BufferViewMut, Context};
 
 #[allow(dead_code)]
 fn reborrow(mut view: BufferViewMut<'_, f32>) {
@@ -27,6 +28,16 @@ fn two_bindings(mut view: BufferViewMut<'_, f32>) {
     let first = view.binding_mut().unwrap();
     let second = view.binding_mut().unwrap();
     let _ = (first.offset(), second.offset());
+}
+
+#[allow(dead_code)]
+fn two_views_of_one_handle(ctx: &Context, mut handle: Handle, id: AllocationId) {
+    // SAFETY: compile-fail test; never executed.
+    let writable =
+        unsafe { BufferViewMut::<f32>::from_handle(ctx, &mut handle, id, 16, 16) }.unwrap();
+    // SAFETY: compile-fail test; never executed.
+    let read = unsafe { BufferView::<f32>::from_handle(ctx, &handle, id, 16, 16) }.unwrap();
+    let _ = (writable.len(), read.len());
 }
 
 fn main() {}

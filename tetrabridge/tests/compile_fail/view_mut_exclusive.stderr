@@ -1,39 +1,50 @@
 error[E0499]: cannot borrow `view` as mutable more than once at a time
- --> tests/compile_fail/view_mut_exclusive.rs:7:13
+ --> tests/compile_fail/view_mut_exclusive.rs:8:13
   |
-6 |     let again = view.reborrow();
+7 |     let again = view.reborrow();
   |                 ---- first mutable borrow occurs here
-7 |     let _ = view.binding_mut();
+8 |     let _ = view.binding_mut();
   |             ^^^^ second mutable borrow occurs here
-8 |     let _ = again.len();
+9 |     let _ = again.len();
   |             ----- first borrow later used here
 
 error[E0502]: cannot borrow `view` as mutable because it is also borrowed as immutable
-  --> tests/compile_fail/view_mut_exclusive.rs:14:13
+  --> tests/compile_fail/view_mut_exclusive.rs:15:13
    |
-13 |     let read = view.as_read();
+14 |     let read = view.as_read();
    |                ---- immutable borrow occurs here
-14 |     let _ = view.binding_mut();
+15 |     let _ = view.binding_mut();
    |             ^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
-15 |     let _ = read.len();
+16 |     let _ = read.len();
    |             ---- immutable borrow later used here
 
 error[E0499]: cannot borrow `view` as mutable more than once at a time
-  --> tests/compile_fail/view_mut_exclusive.rs:21:16
+  --> tests/compile_fail/view_mut_exclusive.rs:22:16
    |
-20 |     let low = view.slice_mut(0..8).unwrap();
+21 |     let low = view.slice_mut(0..8).unwrap();
    |               ---- first mutable borrow occurs here
-21 |     let high = view.slice_mut(8..16).unwrap();
+22 |     let high = view.slice_mut(8..16).unwrap();
    |                ^^^^ second mutable borrow occurs here
-22 |     let _ = (low.len(), high.len());
+23 |     let _ = (low.len(), high.len());
    |              --- first borrow later used here
 
 error[E0499]: cannot borrow `view` as mutable more than once at a time
-  --> tests/compile_fail/view_mut_exclusive.rs:28:18
+  --> tests/compile_fail/view_mut_exclusive.rs:29:18
    |
-27 |     let first = view.binding_mut().unwrap();
+28 |     let first = view.binding_mut().unwrap();
    |                 ---- first mutable borrow occurs here
-28 |     let second = view.binding_mut().unwrap();
+29 |     let second = view.binding_mut().unwrap();
    |                  ^^^^ second mutable borrow occurs here
-29 |     let _ = (first.offset(), second.offset());
+30 |     let _ = (first.offset(), second.offset());
    |              ----- first borrow later used here
+
+error[E0502]: cannot borrow `handle` as immutable because it is also borrowed as mutable
+  --> tests/compile_fail/view_mut_exclusive.rs:39:61
+   |
+37 |         unsafe { BufferViewMut::<f32>::from_handle(ctx, &mut handle, id, 16, 16) }.unwrap();
+   |                                                         ----------- mutable borrow occurs here
+38 |     // SAFETY: compile-fail test; never executed.
+39 |     let read = unsafe { BufferView::<f32>::from_handle(ctx, &handle, id, 16, 16) }.unwrap();
+   |                                                             ^^^^^^^ immutable borrow occurs here
+40 |     let _ = (writable.len(), read.len());
+   |              -------- mutable borrow later used here

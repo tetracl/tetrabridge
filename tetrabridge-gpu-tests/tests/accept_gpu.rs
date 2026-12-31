@@ -1,6 +1,8 @@
 use cubecl::prelude::*;
 use cubecl::server::Handle;
-use tetrabridge::{AllocationId, BufferView, BufferViewMut, Context, Error, Scalar, validate_pair};
+use tetrabridge::{
+    AllocationId, BufferBinding, BufferView, BufferViewMut, Context, Error, Scalar, validate_pair,
+};
 
 fn gpu_client() -> cubecl::client::Client {
     #[cfg(feature = "cuda")]
@@ -95,12 +97,24 @@ fn metal_is_the_native_runtime() {
 }
 
 /// Copy `len` elements between two ranges, each given by its offset in the bound root.
+///
+/// Elements past the end of a bound buffer are left out, so a binding that is too short shows.
+/// CubeCL does not refuse them by itself.
 #[cube(launch)]
 fn copy_range<N: Numeric>(src: &[N], dst: &mut [N], src_offset: u32, dst_offset: u32, len: u32) {
-    let i = ABSOLUTE_POS;
-    if i < len as usize {
-        dst[dst_offset as usize + i] = src[src_offset as usize + i];
+    let from = src_offset as usize + ABSOLUTE_POS;
+    let to = dst_offset as usize + ABSOLUTE_POS;
+    if ABSOLUTE_POS < len as usize && from < src.len() && to < dst.len() {
+        dst[to] = src[from];
     }
+}
+
+/// The handle of a binding without the part after the binding. CubeCL takes the length of a buffer
+/// from the handle, so this makes the kernel see `binding_len` elements.
+fn shortened<T: Scalar>(binding: &BufferBinding<'_, T>) -> Handle {
+    let handle = binding.handle().clone();
+    let rest = handle.size_in_used() - (binding.binding_len() * T::BYTE_SIZE) as u64;
+    handle.offset_end(rest)
 }
 
 /// Run [`copy_range`] the way a consumer does: validate, bind, launch, wait.
@@ -116,12 +130,12 @@ fn copy_on_device<T: Scalar + Numeric>(
         return Ok(());
     }
     let len = u32::try_from(dst.len()).unwrap();
-    // SAFETY: both handles are live and at least as long as their bindings, and the kernel stays
+    // SAFETY: both handles are live and exactly as long as their bindings, and the kernel stays
     // inside the ranges that `validate_pair` has accepted.
     let (src_arg, dst_arg) = unsafe {
         (
-            BufferArg::from_raw_parts(src.handle().clone(), src.binding_len()),
-            BufferArg::from_raw_parts(dst.handle().clone(), dst.binding_len()),
+            BufferArg::from_raw_parts(shortened(&src), src.binding_len()),
+            BufferArg::from_raw_parts(shortened(&dst), dst.binding_len()),
         )
     };
     copy_range::launch::<T>(
@@ -185,22 +199,22 @@ fn check_aliases<T: Scalar + Numeric + CubeElement>(ctx: &Context) {
     let handle = ctx.client().create_from_slice(T::as_bytes(&expected));
     let mut alias = handle.clone();
     let id = AllocationId::new();
-    // SAFETY: both handles are the root of one allocation of `ctx` with one ID. `validate_pair`
-    // keeps the ranges apart, and only this test uses them, one operation at a time.
+    // SAFETY: both handles are the root of one allocation of `ctx` with one ID. The reader covers
+    // elements 0..16 only, and the kernel writes 16..32. The test waits for the kernel before it
+    // reads the whole allocation.
     let (src, mut dst) = unsafe {
         (
-            BufferView::<T>::from_handle(ctx, &handle, id, 32, 32).unwrap(),
+            BufferView::<T>::from_handle(ctx, &handle, id, 16, 32).unwrap(),
             BufferViewMut::<T>::from_handle(ctx, &mut alias, id, 32, 32).unwrap(),
         )
     };
-    let low = src.slice(0..16).unwrap();
     assert_eq!(
-        copy_on_device(ctx, &low, &mut dst.slice_mut(15..31).unwrap()),
+        copy_on_device(ctx, &src, &mut dst.slice_mut(15..31).unwrap()),
         Err(Error::ConflictingAccess)
     );
     assert_eq!(read_bits(ctx, &handle), T::as_bytes(&expected));
 
-    copy_on_device(ctx, &low, &mut dst.slice_mut(16..32).unwrap()).unwrap();
+    copy_on_device(ctx, &src, &mut dst.slice_mut(16..32).unwrap()).unwrap();
     expected.copy_within(0..16, 16);
     assert_eq!(read_bits(ctx, &handle), T::as_bytes(&expected));
 }
