@@ -35,6 +35,9 @@ depend on them.
   a range that ends before it starts. The crate returns `RuntimeFailure` for the
   first, as for a context that has failed for good. A caller can tell the two
   apart only by the message. It returns `Overflow` for the second.
+- **A binding can change threads (review of #23).** The thread is checked when a
+  binding is made. The binding can then be moved to another thread and launched
+  there, and `sync` on the owner's thread does not cover that work.
 - **Outdated text (G13).** Section 7 says that no protected path is declared.
   Section 8 lists the toolchain, minimum version and licence as open.
 
@@ -46,9 +49,9 @@ depend on them.
 2. **Describe what M1 built, without new interfaces.** Corrects sections 3, 4, 5,
    7 and 8. No code changes. Inputs and outputs stay indistinguishable, and the
    wrong thread keeps sharing an error with a failed context.
-3. **Option 2, and three small additions:** a separate type for writable
-   bindings, a method for the shortened handle, and an error for the wrong
-   thread. One small task before M2. The change of `binding_mut` breaks callers,
+3. **Option 2, and four small additions:** a separate type for writable
+   bindings, a method for the shortened handle, an error for the wrong thread,
+   and bindings that cannot leave their thread. One small task before M2. The change of `binding_mut` breaks callers,
    but the crate is unpublished and has none outside its tests.
 
 A check between several outputs is left out of all options: M2 and M3 have
@@ -81,12 +84,14 @@ Option 3. The additions cost least now, before the first adapter exists.
 - Interfaces and tests:
   - `BufferBindingMut<'a, T>`, returned by `BufferViewMut::binding_mut`, with the
     accessors of `BufferBinding`. Neither type converts to the other.
+  - Both binding types are neither `Send` nor `Sync`, so the compiler keeps a
+    binding on the thread that was checked. Views stay as they are.
   - `kernel_handle(&self) -> Handle` on both types: a clone of the root handle
     that ends at `binding_len`. The GPU tests use it instead of their own copy.
   - `Error::WrongThread`, returned by `sync`, `binding`, `binding_mut` and
     `validate_pair`. The enum is `non_exhaustive`.
-  - New tests: a compile-fail fixture that passes a read-only binding as an
-    output, a host test of `kernel_handle` for exact, padded and empty views, and
+  - New tests: compile-fail fixtures that pass a read-only binding as an output
+    and that send a binding to another thread, a host test of `kernel_handle` for exact, padded and empty views, and
     the tests of the thread check with the new error.
 - Plans and tasks affected: the plan of M2, which does not exist yet. The roadmap
   does not change.
