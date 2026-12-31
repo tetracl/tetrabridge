@@ -172,7 +172,11 @@ Things learned in this project that every session needs to know. One line
 each, with the task or pull request it came from. Added through pull
 requests the maintainer merges.
 
-No lessons recorded.
+- Keep `llvm-sys` below 231.0.6 in `Cargo.lock` while CubeCL is 0.11.4: that
+  version does not compile with its CUDA backend. `full` does not notice, so run
+  the CUDA tests after every change of the lock file (#18).
+- Cargo reuses binaries of another worktree that shares its target directory.
+  Give each worktree its own, and check that the number of tests is right (#19).
 
 ## Conventions on GitHub
 
