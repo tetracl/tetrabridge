@@ -10,7 +10,9 @@ repository.workspace = true
 
 [features]
 default = []
-metal = ["cubecl/metal"]
+# CubeCL's native Metal runtime (safe math), which both consumers use. Not `cubecl/metal`,
+# which is Metal through wgpu. Needs macOS 15.
+metal = ["cubecl/metal-native"]
 cuda = ["cubecl/cuda"]
 
 [dependencies]
