@@ -1,0 +1,79 @@
+# The `full` check of AGENTS.md on Linux, and a build of the GPU tests for both backends.
+#
+# The hosted runners have no NVIDIA GPU, and no usable Metal device is assumed. The GPU tests are
+# therefore compiled and linked here but never run. A pass says nothing about their results.
+#
+# The steps of `host` are the `full` command of AGENTS.md, with `--locked`. Change both together.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a pull request replaces its older run. Every other run has a group of its own,
+  # because GitHub also cancels runs that wait in a group: each merged commit gets a result.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs the toolchain and components of rust-toolchain.toml.
+      - run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --all -- --check
+      # The test of the dependency graph (A1) runs cargo offline, for all targets.
+      - run: cargo fetch --locked
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace --all-targets
+      - run: cargo test --locked --workspace --doc
+
+  cuda:
+    name: cuda (compile only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # The version of the bindings. The tests load CUDA when they run, so no toolkit is needed.
+      CUDARC_CUDA_VERSION: 12060
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --locked -p tetrabridge-gpu-tests --all-targets --features cuda -- -D warnings
+      - run: cargo test --locked -p tetrabridge-gpu-tests --test accept_gpu --features cuda --no-run
+
+  metal:
+    name: metal (compile only)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --locked -p tetrabridge-gpu-tests --all-targets --features metal -- -D warnings
+      - run: cargo test --locked -p tetrabridge-gpu-tests --test accept_gpu --features metal --no-run
