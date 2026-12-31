@@ -21,15 +21,18 @@ host staging. An algorithm may still permute data on the GPU.
 Rust interfaces below are proposed signatures. Use a single resolved CubeCL
 runtime in each integration executable. Keep GPU backend selection with the
 application. Do not enable CubeCL CPU implicitly. Core dependencies exclude
-MPI, Tetraloma and Tetraleaf. Keep the CPU paths independent.
+MPI, Tetraloma and Tetraleaf. Keep the CPU paths independent. The crate uses
+edition 2024, Rust 1.99 as toolchain and minimum version, and the licence
+MIT OR Apache-2.0 (ADR-0001).
 
 Offsets and lengths are usize counts of scalar elements. Ranges are half-open.
 Check addition and byte conversion before narrowing to any kernel index type.
 No implicit precision conversions. Test f32 and u32 on Metal and CUDA, plus
 f64 on CUDA where supported. The transfer oracle compares bits, with zero
 tolerance. Error paths return Result before launching or altering a destination.
-Use distinct errors for wrong context, bounds, overflow, conflicting access,
-unsupported binding and runtime failure.
+Use distinct errors for wrong context, wrong thread, bounds, overflow,
+conflicting access, unsupported binding and runtime failure. A range that ends
+before it starts is an overflow (ADR-0001).
 
 ## 4. Context and identity
 
@@ -54,14 +57,17 @@ distinct token, even on the same GPU. Compatibility requires a shared token.
 Construct one allocation ID at the root and preserve it across every alias,
 including aliases created before the first export. Never derive identity
 from a raw address, device ordinal or a per-library counter. Give the
-two consumers the same context at construction. An adapter wrapping an
-existing client must verify it belongs to that context before exporting.
+two consumers the same context at construction. An adapter submits work only
+through the client of its context. A CubeCL client carries no context identity,
+so an adapter must not accept a separate client (ADR-0001).
 
 Use one submitting thread and one ordered CubeCL stream for the first
 exchange. Context equality alone gives no execution ordering. Wait for
 completion before returning control to code that can reuse a borrowed
 range. A failed completion must prevent reuse until the owner can establish
 safety. Do not silently switch streams or synchronise by downloading data.
+Bindings, pair validation and synchronisation refuse any thread other than the
+one that made the context (ADR-0001).
 
 ### Out of scope
 
@@ -78,16 +84,41 @@ ownership, allocating replacement storage or exposing padding as data.
 ### Interface
 
 ```rust
+unsafe BufferView<'a, T>::from_handle(context: &'a Context, handle: &'a Handle,
+    allocation_id: AllocationId, logical_len: usize, capacity: usize)
+    -> Result<BufferView<'a, T>, Error>
 BufferView<'a, T>::len(&self) -> usize
+BufferView<'a, T>::is_empty(&self) -> bool
 BufferView<'a, T>::offset(&self) -> usize
 BufferView<'a, T>::allocation_id(&self) -> AllocationId
 BufferView<'a, T>::context(&self) -> &Context
 BufferView<'a, T>::slice(&self, range: Range<usize>) -> Result<BufferView<'a, T>, Error>
+BufferView<'a, T>::binding(&self) -> Result<BufferBinding<'_, T>, Error>
+// BufferViewMut has the same len, is_empty, offset, allocation_id and context.
+unsafe BufferViewMut<'a, T>::from_handle(context: &'a Context, handle: &'a mut Handle,
+    allocation_id: AllocationId, logical_len: usize, capacity: usize)
+    -> Result<BufferViewMut<'a, T>, Error>
+BufferViewMut<'a, T>::slice_mut(&mut self, range: Range<usize>)
+    -> Result<BufferViewMut<'_, T>, Error>
+BufferViewMut<'a, T>::binding_mut(&mut self) -> Result<BufferBindingMut<'_, T>, Error>
 BufferViewMut<'a, T>::reborrow(&mut self) -> BufferViewMut<'_, T>
 BufferViewMut<'a, T>::as_read(&self) -> BufferView<'_, T>
 validate_pair<T>(ctx: &Context, src: &BufferView<'_, T>,
                  dst: &BufferViewMut<'_, T>) -> Result<(), Error>
+// BufferBindingMut has the same methods. Neither type converts to the other,
+// and neither is Send or Sync.
+BufferBinding<'a, T>::handle(&self) -> &'a Handle
+BufferBinding<'a, T>::kernel_handle(&self) -> Handle
+BufferBinding<'a, T>::binding_len(&self) -> usize
+BufferBinding<'a, T>::offset(&self) -> usize
+BufferBinding<'a, T>::len(&self) -> usize
+BufferBinding<'a, T>::is_empty(&self) -> bool
+BufferBinding<'a, T>::offset_as<I: TryFrom<usize>>(&self) -> Result<I, Error>
 ```
+
+`kernel_handle` returns a clone of the root handle that ends at `binding_len`.
+The binding types, `from_handle`, `is_empty` and `slice_mut` were added by
+ADR-0001.
 
 The owner adapter supplies the root handle, allocation ID, context, scalar
 type, logical length, physical capacity and lifetime. Use a private or
@@ -105,11 +136,13 @@ both views and disallow overlapping writes, including through shared handles.
 Two read-only accesses may overlap. Adjacent ranges do not overlap.
 
 An exclusive borrow of a wrapper cannot exclude a second shared wrapper.
-The producer must guarantee exclusion across all aliases for the lifetime
-of a writable lease, including pending GPU work. Until that is demonstrated,
+The producer must guarantee exclusion across all aliases for the elements an
+operation accesses, from its launch until it has completed (ADR-0001). Until
+that is demonstrated,
 keep the foreign write boundary unsafe or reject the operation. Pair checks
 alone cannot prove global exclusion. A safe read export also needs protection
-against concurrent writers.
+against concurrent writers. A shortened handle tells a kernel where the view
+ends. It does not protect the elements behind it (ADR-0001).
 
 Test lengths 0, 1, 15, 16, 17 and 101 with exact storage where possible and
 storage rounded up to 16 elements. Use at least one backing element for
@@ -159,13 +192,11 @@ and solver performance claims.
 
 ## 7. Protected paths
 
-No protected paths are declared for the bootstrap. The first milestone
-plan must identify any new guard and its executable check.
+The table of protected paths in `AGENTS.md` lists each path, what must not
+change and its executable check (ADR-0001).
 
 ## 8. Open questions
 
-- Which Rust toolchain, minimum supported version and licence should the
-  crate adopt before publication?
 - Can both consumers use CubeCL 0.11.4 unchanged after Tetraloma M26?
   Test the shared dependency graph before choosing a common pin.
 - Which owner-side mechanism proves exclusion across shared Tetraloma

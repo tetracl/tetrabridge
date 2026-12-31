@@ -1,6 +1,6 @@
 # ADR-0001: Interface and contracts after M1
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-31
 Decision issue: #24
 Raised by: M1 gate findings G4 and G10 to G13 (`docs/reviews/M1.md`, #17)
@@ -99,4 +99,6 @@ Option 3. The additions cost least now, before the first adapter exists.
 
 ## Decision
 
-Open.
+> Accept the ADR with the recommended Option 3
+
+2026-12-31, said to the agent in a session.
