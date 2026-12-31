@@ -189,6 +189,7 @@ fn bindings_export_the_root_and_end_where_the_view_ends() {
     assert_eq!(extent(&part.as_read()), (20, 3));
     let binding = part.binding_mut().unwrap();
     assert_eq!((binding.binding_len(), binding.offset()), (20, 3));
+    assert_eq!(binding.len(), 17);
     assert_eq!(memory_id(binding.handle()), memory);
     assert_eq!(binding.handle().size_in_used(), 112 * 4);
     assert_eq!(binding.handle().offset_start, Some(0));
@@ -200,6 +201,12 @@ fn an_empty_binding_needs_one_backing_element() {
     let one = ctx.client().empty(f64::BYTE_SIZE);
     let backed = view::<f64>(&ctx, &one, 0, 1).unwrap();
     assert_eq!(extent(&backed), (1, 0));
+    // Only the length tells it from a view of the one element.
+    let full = view::<f64>(&ctx, &one, 1, 1).unwrap();
+    assert_eq!(extent(&full), (1, 0));
+    let (backed, full) = (backed.binding().unwrap(), full.binding().unwrap());
+    assert_eq!((backed.len(), backed.is_empty()), (0, true));
+    assert_eq!((full.len(), full.is_empty()), (1, false));
 
     let mut none = ctx.client().empty(0);
     let err = view::<f64>(&ctx, &none, 0, 0)

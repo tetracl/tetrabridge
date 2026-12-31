@@ -100,6 +100,7 @@ impl<'a> Span<'a> {
             handle: self.handle,
             binding_len,
             offset: self.offset,
+            len: self.len,
             _marker: PhantomData,
         })
     }
@@ -319,15 +320,18 @@ impl<'a, T: Scalar> BufferViewMut<'a, T> {
 /// Element `i` of the view is element [`offset`](Self::offset)` + i` of [`handle`](Self::handle),
 /// and the kernel needs the first [`binding_len`](Self::binding_len) elements of the handle.
 ///
-/// CubeCL does not limit a kernel to `binding_len`: it derives the length of a buffer from the
-/// used size of the handle, whatever length the buffer argument was given. The adapter must keep
-/// the kernel inside the view. Either it passes the offset and the length of the view to the
-/// kernel, or it shortens its clone of the handle with `Handle::offset_end`.
+/// The adapter must keep the kernel inside the view: it launches over [`len`](Self::len) elements,
+/// none if the view is empty, and passes the offset and that length to the kernel. CubeCL does not
+/// do this. It derives the length of a buffer from the used size of the handle, whatever length
+/// the buffer argument was given. To limit the end of the buffer as well, the adapter can shorten
+/// its clone of the handle by `size_in_used() - binding_len * BYTE_SIZE` bytes with
+/// `Handle::offset_end`. That does not protect the elements before the view.
 #[derive(Debug)]
 pub struct BufferBinding<'a, T: Scalar> {
     handle: &'a Handle,
     binding_len: usize,
     offset: usize,
+    len: usize,
     _marker: PhantomData<&'a [T]>,
 }
 
@@ -352,6 +356,21 @@ impl<'a, T: Scalar> BufferBinding<'a, T> {
     #[must_use]
     pub fn offset(&self) -> usize {
         self.offset
+    }
+
+    /// Number of elements in the view: how many a kernel may access, from the offset on.
+    ///
+    /// Do not compute it from the binding length, which counts one element for an empty view at
+    /// offset 0.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Return whether the view has no elements, so that it launches no work.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
     }
 
     /// [`offset`](Self::offset) as the kernel index type `I`.
