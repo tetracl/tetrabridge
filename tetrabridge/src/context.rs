@@ -111,7 +111,8 @@ impl Context {
     ///   ranges may still be in use, so the context and all its clones stay failed: every later
     ///   call returns the first failure without waiting. To go on, the owner establishes that
     ///   the device is safe to use and makes a new context. The new one fails again if CubeCL
-    ///   keeps the fault on the stream, as its Metal runtime does.
+    ///   keeps the fault, as its Metal runtime does for the stream and its CUDA runtime for the
+    ///   device.
     /// - The call came from a thread other than the one that made the context. Nothing was
     ///   waited for, and the context stays usable.
     pub fn sync(&self) -> Result<(), Error> {

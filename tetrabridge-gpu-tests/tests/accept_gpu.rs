@@ -1,5 +1,6 @@
 use cubecl::prelude::*;
 use cubecl::server::Handle;
+use std::time::{Duration, Instant};
 use tetrabridge::{
     AllocationId, BufferBinding, BufferView, BufferViewMut, Context, Error, Scalar, validate_pair,
 };
@@ -263,4 +264,117 @@ fn aliases_of_one_allocation_are_kept_apart() {
     check_aliases::<u32>(&ctx);
     #[cfg(feature = "cuda")]
     check_aliases::<f64>(&ctx);
+}
+
+/// Keep the device busy for a time that grows with `rounds`.
+#[cube(launch)]
+fn spin(out: &mut [u32], rounds: u32) {
+    let mut x = out[ABSOLUTE_POS];
+    for i in 0..rounds {
+        x = x * 1664525u32 + i;
+    }
+    out[ABSOLUTE_POS] = x;
+}
+
+/// The time of `Context::sync` and of a read after it, against a read that has to wait itself.
+#[test]
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "needs a GPU: enable the feature metal or cuda"
+)]
+fn sync_waits_for_the_kernel() {
+    let ctx = Context::from_cubecl(gpu_client());
+    let handle = ctx.client().create_from_slice(u32::as_bytes(&[1; 64]));
+    let launch = |rounds| {
+        // SAFETY: the handle is live and has 64 elements, one for each unit of the kernel.
+        let out = unsafe { BufferArg::from_raw_parts(handle.clone(), 64) };
+        let count = CubeCount::Static(1, 1, 1);
+        spin::launch(ctx.client(), count, CubeDim::new_1d(64), out, rounds);
+    };
+    let read = || {
+        let start = Instant::now();
+        read_bits(&ctx, &handle);
+        start.elapsed()
+    };
+    // The first launch also compiles the kernel.
+    launch(1);
+    read();
+    let long = Duration::from_millis(200);
+    let (rounds, waiting_read) = (20..31)
+        .map(|power| {
+            launch(1 << power);
+            (1 << power, read())
+        })
+        .find(|(_, time)| *time >= long)
+        .expect("a kernel that runs long enough");
+
+    launch(rounds);
+    let start = Instant::now();
+    ctx.sync().unwrap();
+    let sync = start.elapsed();
+    let read = read();
+    assert!(
+        sync >= waiting_read / 2 && read <= waiting_read / 4,
+        "sync took {sync:?} and the read after it {read:?}, a read without sync {waiting_read:?}"
+    );
+}
+
+/// Read far outside `src`. This changes no memory.
+#[cfg(feature = "cuda")]
+#[cube(launch_unchecked)]
+fn read_far_outside(src: &[u32], out: &mut [u32], mega_elements: u32) {
+    out[ABSOLUTE_POS] = src[mega_elements as usize * 1048576 + ABSOLUTE_POS];
+}
+
+/// A real fault: the kernel reads an address that is not mapped.
+///
+/// The fault ends the use of the device in the whole process, so this test runs itself again in
+/// a process of its own. There is no such test for Metal. The same read returns zeros there, and a
+/// kernel that runs until the system stops it could freeze the display.
+#[cfg(feature = "cuda")]
+#[test]
+fn a_device_fault_is_reported_and_blocks_reuse() {
+    const CHILD: &str = "TETRABRIDGE_TEST_FAULT";
+    if std::env::var_os(CHILD).is_none() {
+        let name = "a_device_fault_is_reported_and_blocks_reuse";
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let output = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && output.contains("1 passed"),
+            "{output}"
+        );
+        return;
+    }
+
+    let ctx = Context::from_cubecl(gpu_client());
+    let src = ctx.client().create_from_slice(u32::as_bytes(&[5; 64]));
+    let out = ctx.client().create_from_slice(u32::as_bytes(&[1; 64]));
+    // SAFETY: a root handle of `ctx` that nothing writes.
+    let view = unsafe { BufferView::<u32>::from_handle(&ctx, &src, AllocationId::new(), 64, 64) };
+    let view = view.unwrap();
+    assert_eq!(ctx.sync(), Ok(()));
+    assert!(view.binding().is_ok());
+    // SAFETY: none for the read, which is meant to fault. The kernel writes inside `out` only, and
+    // this process does nothing else on the device.
+    unsafe {
+        read_far_outside::launch_unchecked(
+            ctx.client(),
+            CubeCount::Static(1, 1, 1),
+            CubeDim::new_1d(64),
+            BufferArg::from_raw_parts(src.clone(), 64),
+            BufferArg::from_raw_parts(out, 64),
+            1000,
+        );
+    }
+    let failure = ctx.sync().unwrap_err();
+    assert!(matches!(failure, Error::RuntimeFailure(_)), "{failure:?}");
+    assert_eq!(ctx.sync(), Err(failure.clone()));
+    assert_eq!(view.binding().unwrap_err(), failure);
+    // CubeCL keeps the fault, so a new context on this device does not help.
+    let fresh = Context::from_cubecl(ctx.client().clone());
+    assert!(matches!(fresh.sync(), Err(Error::RuntimeFailure(_))));
 }
