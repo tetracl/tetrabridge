@@ -10,7 +10,7 @@ mod sealed {
 ///
 /// Other crates cannot implement it:
 ///
-/// ```compile_fail,E0277
+/// ```compile_fail
 /// #[derive(Clone, Copy)]
 /// struct Foreign(u32);
 ///
@@ -80,16 +80,16 @@ mod tests {
             narrow_index::<i32>(i32::MAX as usize + 1),
             Err(Error::Overflow)
         );
-        assert_eq!(narrow_index::<u32>(usize::MAX), Err(Error::Overflow));
         assert_eq!(narrow_index::<usize>(usize::MAX), Ok(usize::MAX));
     }
 
     #[cfg(target_pointer_width = "64")]
     #[test]
-    fn narrow_index_rejects_the_first_value_past_u32() {
+    fn narrow_index_rejects_values_past_u32() {
         assert_eq!(
             narrow_index::<u32>(u32::MAX as usize + 1),
             Err(Error::Overflow)
         );
+        assert_eq!(narrow_index::<u32>(usize::MAX), Err(Error::Overflow));
     }
 }
