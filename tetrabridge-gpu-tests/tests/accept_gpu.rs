@@ -404,3 +404,60 @@ fn a_device_fault_is_reported_and_blocks_reuse() {
     let fresh = fresh.join().unwrap().unwrap_err();
     assert!(illegal_address(&fresh), "{fresh:?}");
 }
+
+/// Write the length of the buffer to one element per unit, whatever that length is.
+#[cube(launch, launch_unchecked)]
+fn write_length(out: &mut [u32]) {
+    out[ABSOLUTE_POS] = out.len() as u32;
+}
+
+/// Bind the first 16 of 64 elements with a shortened handle, launch 64 units, and return all
+/// elements.
+fn written_through_a_shortened_handle(ctx: &Context, checked: bool) -> Vec<u32> {
+    let mut handle = ctx.client().create_from_slice(u32::as_bytes(&[7; 64]));
+    let id = AllocationId::new();
+    // SAFETY: a root handle of `ctx` with 64 initialised elements that only this test uses.
+    let root = unsafe { BufferViewMut::<u32>::from_handle(ctx, &mut handle, id, 64, 64) };
+    let mut root = root.unwrap();
+    let mut view = root.slice_mut(0..16).unwrap();
+    let binding = view.binding_mut().unwrap();
+    let short = shortened(&binding);
+    assert_eq!(short.size_in_used(), 16 * 4);
+    let (count, dim) = (CubeCount::Static(1, 1, 1), CubeDim::new_1d(64));
+    // SAFETY: the contract of a launch is broken on purpose, because the 64 units write past the 16
+    // elements of the argument. The test relies on CubeCL 0.11.4 indexing the allocation itself,
+    // and all 64 elements are inside it.
+    unsafe {
+        let out = BufferArg::from_raw_parts(short, binding.binding_len());
+        if checked {
+            write_length::launch(ctx.client(), count, dim, out);
+        } else {
+            write_length::launch_unchecked(ctx.client(), count, dim, out);
+        }
+    }
+    ctx.sync().unwrap();
+    let bytes = read_bits(ctx, &handle);
+    let (elements, rest) = bytes.as_chunks::<4>();
+    assert!(rest.is_empty());
+    elements.iter().copied().map(u32::from_ne_bytes).collect()
+}
+
+/// Not a wish, but what CubeCL 0.11.4 does: a kernel sees the shortened length, but nothing stops
+/// it from writing past that, not even in a checked launch.
+#[test]
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "needs a GPU: enable the feature metal or cuda"
+)]
+fn a_shortened_handle_does_not_stop_a_kernel() {
+    let _gpu = exclusive_gpu();
+    let ctx = Context::from_cubecl(gpu_client());
+    for checked in [true, false] {
+        assert_eq!(
+            written_through_a_shortened_handle(&ctx, checked),
+            [16; 64],
+            "checked launch: {checked}. If an update of CubeCL changed this, correct the docs of \
+             `BufferBinding` and this test"
+        );
+    }
+}
