@@ -3,7 +3,7 @@
 # The hosted runners have no NVIDIA GPU, and no usable Metal device is assumed. The GPU tests are
 # therefore compiled and linked here but never run. A pass says nothing about their results.
 #
-# The steps of `host` are the `full` command of AGENTS.md. Change both together.
+# The steps of `host` are the `full` command of AGENTS.md, with `--locked`. Change both together.
 name: ci
 
 on:

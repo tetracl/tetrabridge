@@ -158,10 +158,12 @@ stated reason.
 If a tier is not filled in, stop and ask. Do not invent the checks.
 
 CI (`.github/workflows/ci.yml`) runs `full` on Linux for every pull request and
-every push to the main branch, and compiles and links the GPU tests for CUDA and
-Metal. It never runs them: the GPU part of `milestone` stays a run by hand. The
-main branch is protected and takes changes only through pull requests whose CI
-passes.
+every push to the main branch, and runs Clippy on the GPU tests and compiles and
+links them for CUDA and Metal. It never runs them: the GPU part of `milestone`
+stays a run by hand. The steps of its `host` job repeat `full`: change both
+together. The main branch is protected and takes changes only through pull
+requests whose CI passes and which are up to date with it. If a branch is
+behind, merge the main branch into it, and wait for CI on the new commit.
 
 ## Protected paths
 
