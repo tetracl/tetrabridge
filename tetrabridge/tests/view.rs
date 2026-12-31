@@ -107,14 +107,28 @@ fn a_handle_of_another_device_is_refused() {
 }
 
 #[test]
-fn a_handle_with_an_offset_is_refused() {
+fn a_handle_that_starts_inside_the_allocation_is_refused() {
     let ctx = context();
-    let root = ctx.client().empty(16 * f32::BYTE_SIZE);
-    for handle in [root.clone().offset_start(4), root.clone().offset_end(4)] {
-        let err = view::<f32>(&ctx, &handle, 1, 1).unwrap_err();
-        assert!(matches!(err, Error::UnsupportedBinding(_)), "got {err:?}");
-    }
-    assert!(view::<f32>(&ctx, &root.offset_start(0), 1, 1).is_ok());
+    let handle = ctx.client().empty(16 * f32::BYTE_SIZE).offset_start(4);
+    let err = view::<f32>(&ctx, &handle, 1, 1).unwrap_err();
+    assert!(matches!(err, Error::UnsupportedBinding(_)), "got {err:?}");
+}
+
+#[test]
+fn the_unused_end_of_a_handle_does_not_count_as_capacity() {
+    let ctx = context();
+    let handle = ctx.client().empty(16 * f32::BYTE_SIZE).offset_end(8);
+    assert!(view::<f32>(&ctx, &handle, 14, 14).is_ok());
+    assert_eq!(
+        view::<f32>(&ctx, &handle, 14, 15).unwrap_err(),
+        bounds(0, 15, 14)
+    );
+    // The offsets of a handle are public fields, so they can be nonsense.
+    let nonsense = handle.offset_end(1 << 20);
+    assert_eq!(
+        view::<f32>(&ctx, &nonsense, 0, 1).unwrap_err(),
+        bounds(0, 1, 0)
+    );
 }
 
 #[test]
@@ -176,8 +190,8 @@ fn bindings_export_the_root_and_end_where_the_view_ends() {
     let binding = part.binding_mut().unwrap();
     assert_eq!((binding.binding_len(), binding.offset()), (20, 3));
     assert_eq!(memory_id(binding.handle()), memory);
-    assert_eq!(binding.handle().size(), 112 * 4);
-    assert_eq!(binding.handle().offset_start, None);
+    assert_eq!(binding.handle().size_in_used(), 112 * 4);
+    assert_eq!(binding.handle().offset_start, Some(0));
 }
 
 #[test]
@@ -232,7 +246,7 @@ fn reborrowed_views_keep_the_range() {
 }
 
 #[test]
-fn a_failed_context_gives_no_views_and_no_bindings() {
+fn a_failed_context_gives_no_root_views_and_no_bindings() {
     let (client, control) = stub_client_with_control();
     let ctx = Context::from_cubecl(client);
     let handle = ctx.client().empty(16 * f32::BYTE_SIZE);

@@ -17,7 +17,8 @@ pub enum Error {
         /// First element past the available range.
         limit: usize,
     },
-    /// Element or byte arithmetic overflowed, or an index does not fit its narrower type.
+    /// Element or byte arithmetic overflowed, an index does not fit its narrower type, or a range
+    /// ends before it starts.
     Overflow,
     /// Overlapping accesses to the same allocation with at least one writer.
     ConflictingAccess,
@@ -37,7 +38,7 @@ impl fmt::Display for Error {
                 "range of {len} elements at offset {offset} exceeds the limit at element {limit}"
             ),
             Self::Overflow => {
-                f.write_str("element or byte count exceeds the range of its integer type")
+                f.write_str("element or byte arithmetic leaves the range of its integer type")
             }
             Self::ConflictingAccess => {
                 f.write_str("overlapping accesses to one allocation with at least one writer")

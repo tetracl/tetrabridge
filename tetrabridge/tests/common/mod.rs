@@ -86,6 +86,9 @@ impl StubControl {
     }
 }
 
+/// Alignment of allocations in bytes, as on native Metal.
+const STUB_ALIGNMENT: u64 = 256;
+
 #[derive(Debug)]
 struct StubLayoutPolicy;
 
@@ -109,10 +112,13 @@ impl MemoryLayoutPolicy for StubLayoutPolicy {
                 for i in (0..d.shape.len().saturating_sub(1)).rev() {
                     strides[i] = strides[i + 1] * d.shape[i + 1];
                 }
-                MemoryLayout::new(
-                    Handle::new(service, stream_id, bytes),
-                    Strides::new(&strides),
-                )
+                // As in CubeCL's own policy, the size is rounded up and the excess is an offset
+                // at the end.
+                let size = bytes.next_multiple_of(STUB_ALIGNMENT);
+                let handle = Handle::new(service, stream_id, size)
+                    .offset_start(0)
+                    .offset_end(size - bytes);
+                MemoryLayout::new(handle, Strides::new(&strides))
             })
             .collect();
         (Handle::new(service, stream_id, total), layouts)

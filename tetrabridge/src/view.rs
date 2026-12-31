@@ -8,7 +8,8 @@ use crate::{AllocationId, Context, Error, Scalar};
 
 /// What a readable and a writable view have in common: a checked range of one allocation.
 ///
-/// Invariant: `offset + len <= capacity`, and `capacity` elements fit in `handle`.
+/// Invariant: `offset + len <= capacity`, and `capacity` elements fit in the used part of
+/// `handle`, which starts at byte 0.
 #[derive(Debug, Clone, Copy)]
 struct Span<'a> {
     context: &'a Context,
@@ -33,14 +34,17 @@ impl<'a> Span<'a> {
         if handle.service != context.client().service_id() {
             return Err(Error::WrongContext);
         }
-        if handle.offset_start.unwrap_or(0) != 0 || handle.offset_end.unwrap_or(0) != 0 {
+        if handle.offset_start.unwrap_or(0) != 0 {
             return Err(Error::UnsupportedBinding(
-                "the handle has an offset; pass the root handle of the allocation".into(),
+                "the handle starts inside its allocation; pass the root handle".into(),
             ));
         }
+        // CubeCL rounds an allocation up and marks the excess as an offset at the end, also on
+        // a root handle. The offset is a public field, so it may exceed the size.
+        let usable = handle.size().saturating_sub(handle.offset_end.unwrap_or(0));
         let bytes = byte_len::<T>(capacity)?;
-        if u64::try_from(bytes).map_err(|_| Error::Overflow)? > handle.size() {
-            let limit = handle.size() / T::BYTE_SIZE as u64;
+        if u64::try_from(bytes).map_err(|_| Error::Overflow)? > usable {
+            let limit = usable / T::BYTE_SIZE as u64;
             return Err(Error::OutOfBounds {
                 offset: 0,
                 len: capacity,
@@ -121,7 +125,9 @@ impl<'a, T: Scalar> BufferView<'a, T> {
     /// of elements in the allocation, padding included.
     ///
     /// # Safety
-    /// - `handle` must be an un-offset root handle that remains live on `context`'s server for `'a`.
+    /// - `handle` must be the root handle of an allocation that stays live for `'a`.
+    /// - The allocation and all pending work on it must belong to `context` or a clone of it, and
+    ///   to its one ordered stream. Being on the same device is not enough.
     /// - `allocation_id` must identify the root allocation across all aliases.
     /// - The first `logical_len` elements must hold valid values of type `T` when they are read.
     /// - No concurrent writer (host or pending GPU work) may mutate `0..logical_len` for `'a`.
@@ -130,10 +136,11 @@ impl<'a, T: Scalar> BufferView<'a, T> {
     /// - [`Error::RuntimeFailure`] if a completion on `context` has failed.
     /// - [`Error::WrongContext`] if `handle` belongs to another device than `context`. A handle
     ///   of another context on the same device is not detected.
-    /// - [`Error::UnsupportedBinding`] if `handle` has an offset.
+    /// - [`Error::UnsupportedBinding`] if `handle` starts inside its allocation. CubeCL returns
+    ///   such handles when it packs several tensors into one allocation.
     /// - [`Error::Overflow`] if the size of `capacity` elements in bytes overflows.
     /// - [`Error::OutOfBounds`] unless `logical_len <= capacity` and `capacity` elements fit in
-    ///   `handle`.
+    ///   the used part of `handle`, which excludes the bytes CubeCL adds for alignment.
     pub unsafe fn from_handle(
         context: &'a Context,
         handle: &'a Handle,
@@ -218,7 +225,9 @@ impl<'a, T: Scalar> BufferViewMut<'a, T> {
     /// of elements in the allocation, padding included.
     ///
     /// # Safety
-    /// - `handle` must be an un-offset root handle that remains live on `context`'s server for `'a`.
+    /// - `handle` must be the root handle of an allocation that stays live for `'a`.
+    /// - The allocation and all pending work on it must belong to `context` or a clone of it, and
+    ///   to its one ordered stream. Being on the same device is not enough.
     /// - `allocation_id` must identify the root allocation across all aliases.
     /// - The elements read through this view must hold valid values of type `T`.
     /// - Before any kernel launch or memory access through this view, the owner must guarantee
@@ -307,8 +316,13 @@ impl<'a, T: Scalar> BufferViewMut<'a, T> {
 
 /// Checked root-handle binding exported to a CubeCL kernel adapter.
 ///
-/// The kernel binds [`binding_len`](Self::binding_len) elements from the start of
-/// [`handle`](Self::handle), and element `i` of the view is element `offset + i` of the binding.
+/// Element `i` of the view is element [`offset`](Self::offset)` + i` of [`handle`](Self::handle),
+/// and the kernel needs the first [`binding_len`](Self::binding_len) elements of the handle.
+///
+/// CubeCL does not limit a kernel to `binding_len`: it derives the length of a buffer from the
+/// used size of the handle, whatever length the buffer argument was given. The adapter must keep
+/// the kernel inside the view. Either it passes the offset and the length of the view to the
+/// kernel, or it shortens its clone of the handle with `Handle::offset_end`.
 #[derive(Debug)]
 pub struct BufferBinding<'a, T: Scalar> {
     handle: &'a Handle,
@@ -318,7 +332,7 @@ pub struct BufferBinding<'a, T: Scalar> {
 }
 
 impl<'a, T: Scalar> BufferBinding<'a, T> {
-    /// Root handle of the allocation, without an offset.
+    /// Root handle of the allocation. It starts at element 0 and may end in padding.
     #[must_use]
     pub fn handle(&self) -> &'a Handle {
         self.handle
@@ -326,8 +340,9 @@ impl<'a, T: Scalar> BufferBinding<'a, T> {
 
     /// Number of elements to bind, counted from the start of the allocation.
     ///
-    /// The binding ends where the view ends, so it reaches neither padding nor later elements.
-    /// It has at least one element, also for an empty view.
+    /// The binding ends where the view ends, and does not reach padding or later elements. The
+    /// one exception is an empty view at offset 0: it binds one element, which no kernel may
+    /// access.
     #[must_use]
     pub fn binding_len(&self) -> usize {
         self.binding_len

@@ -9,7 +9,7 @@ use tetrabridge::{AllocationId, BufferView, BufferViewMut, Context, Error, Scala
 fn stub_server_smoke() {
     let client = common::stub_client();
     let handle = client.empty(64);
-    assert_eq!(handle.size(), 64);
+    assert_eq!(handle.size(), 256, "padded like a real allocation");
     assert_eq!(handle.size_in_used(), 64);
     cubecl::future::reader::read_sync(client.sync()).expect("stub sync succeeds");
 }
