@@ -15,7 +15,7 @@ fn gpu_client() -> cubecl::client::Client {
         cubecl::Device::metal(MetalDevice::IntegratedGpu(0))
             .or_else(|_| cubecl::Device::metal(MetalDevice::DiscreteGpu(0)))
             .and_then(|_| cubecl::Device::metal(MetalDevice::DefaultDevice))
-            .expect("Metal feature enabled, but no Metal GPU is available")
+            .expect("native Metal runtime is not linked, or no Metal GPU is available")
             .client()
     }
     #[cfg(not(any(feature = "metal", feature = "cuda")))]
