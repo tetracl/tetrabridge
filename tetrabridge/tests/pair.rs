@@ -5,6 +5,7 @@ mod common;
 use std::ops::Range;
 
 use common::{SyncOutcome, stub_client, stub_client_with_control};
+use cubecl::bytes::Bytes;
 use tetrabridge::{AllocationId, BufferView, BufferViewMut, Context, Error, validate_pair};
 
 /// Check a pair of ranges of two shared handles, with one or two allocation IDs.
@@ -35,8 +36,22 @@ fn check(src: Range<usize>, dst: Range<usize>, same_allocation: bool) -> Result<
         &src_root.slice(src).unwrap(),
         &dst_root.slice_mut(dst).unwrap(),
     );
-    assert_eq!(control.calls(), [], "validation reached the server");
+    assert_eq!(
+        control.calls(ctx.client()),
+        [],
+        "validation reached the server"
+    );
     result
+}
+
+/// The other tests rely on this to see work that validation would submit.
+#[test]
+fn queued_work_is_recorded_by_the_stub() {
+    let (client, control) = stub_client_with_control();
+    let handle = client.empty(16);
+    client.write(&handle, Bytes::from_bytes_vec(vec![0; 16]));
+    let calls = control.calls(&client);
+    assert_eq!(calls.iter().map(|c| c.0).collect::<Vec<_>>(), ["write"]);
 }
 
 #[test]
@@ -140,20 +155,29 @@ fn a_foreign_context_is_reported_before_a_conflict() {
 }
 
 #[test]
-fn a_failed_context_is_refused() {
+fn a_failed_context_is_refused_before_a_conflict() {
     let (client, control) = stub_client_with_control();
     let ctx = Context::from_cubecl(client);
-    let src = ctx.client().empty(64);
-    let mut dst = ctx.client().empty(64);
+    let handle = ctx.client().empty(64);
+    let mut alias = handle.clone();
+    let id = AllocationId::new();
     // SAFETY: the stub server has no memory and runs no kernel, so nothing is ever accessed.
-    let (src, dst) = unsafe {
+    let (src, mut dst) = unsafe {
         (
-            BufferView::<f32>::from_handle(&ctx, &src, AllocationId::new(), 16, 16).unwrap(),
-            BufferViewMut::<f32>::from_handle(&ctx, &mut dst, AllocationId::new(), 16, 16).unwrap(),
+            BufferView::<f32>::from_handle(&ctx, &handle, id, 16, 16).unwrap(),
+            BufferViewMut::<f32>::from_handle(&ctx, &mut alias, id, 16, 16).unwrap(),
         )
     };
-    assert_eq!(validate_pair(&ctx, &src, &dst), Ok(()));
+    let low = src.slice(0..8).unwrap();
+    assert_eq!(
+        validate_pair(&ctx, &low, &dst.slice_mut(8..16).unwrap()),
+        Ok(())
+    );
     control.next_sync(SyncOutcome::Fail);
     let failure = ctx.sync().unwrap_err();
+    assert_eq!(
+        validate_pair(&ctx, &low, &dst.slice_mut(8..16).unwrap()),
+        Err(failure.clone())
+    );
     assert_eq!(validate_pair(&ctx, &src, &dst), Err(failure));
 }

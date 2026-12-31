@@ -54,7 +54,10 @@ fn sync_waits_on_the_submitting_stream_without_a_transfer() {
     assert_eq!(ctx.sync(), Ok(()));
     assert_eq!(ctx.clone().sync(), Ok(()));
     let here = StreamId::current();
-    assert_eq!(control.calls(), [("sync", here), ("sync", here)]);
+    assert_eq!(
+        control.calls(ctx.client()),
+        [("sync", here), ("sync", here)]
+    );
 }
 
 #[test]
@@ -75,7 +78,11 @@ fn sync_from_another_thread_is_refused_and_does_not_poison() {
         matches!(&elsewhere, Err(Error::RuntimeFailure(reason)) if reason.contains("thread")),
         "got {elsewhere:?}"
     );
-    assert_eq!(control.calls(), [], "no other stream was synchronised");
+    assert_eq!(
+        control.calls(ctx.client()),
+        [],
+        "no other stream was synchronised"
+    );
     assert_eq!(ctx.sync(), Ok(()));
 }
 
@@ -94,7 +101,7 @@ fn check_failed_sync_is_sticky(outcome: SyncOutcome, message: &str) {
     assert_eq!(ctx.sync(), Err(first.clone()));
     assert_eq!(earlier_clone.sync(), Err(first.clone()));
     assert_eq!(ctx.clone().sync(), Err(first));
-    assert_eq!(control.calls().len(), 1);
+    assert_eq!(control.calls(ctx.client()).len(), 1);
 
     // The owner starts again with a new context, which is not compatible with the failed one.
     let fresh = Context::from_cubecl(client);

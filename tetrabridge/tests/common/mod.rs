@@ -33,7 +33,7 @@ static NEXT_STUB_DEVICE: AtomicU16 = AtomicU16::new(1);
 /// Create an isolated host-only CubeCL `Client` backed by `StubServer` (no `cubecl-cpu`).
 ///
 /// Mock limits: `empty` returns independent handles per descriptor, `read` returns empty
-/// bytes (do not call `Client::read_one` on stub handles), and `launch` is a no-op.
+/// bytes (do not call `Client::read_one` on stub handles), and `launch` runs nothing and is only recorded.
 pub fn stub_client() -> Client {
     stub_client_with_control().0
 }
@@ -72,7 +72,11 @@ impl StubControl {
     }
 
     /// The `sync`, `read`, `write` and `launch` calls that reached the server, with their streams.
-    pub fn calls(&self) -> Vec<(&'static str, StreamId)> {
+    ///
+    /// CubeCL queues launches and writes, so this first drains the queue of `client`, which must
+    /// be a client of the same server. The flush itself is not recorded, nor are allocations.
+    pub fn calls(&self, client: &Client) -> Vec<(&'static str, StreamId)> {
+        client.flush().expect("stub flush succeeds");
         self.calls.lock().unwrap().clone()
     }
 

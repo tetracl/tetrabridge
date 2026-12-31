@@ -191,7 +191,8 @@ fn m1_overflow_error_at_usize_max() {
 
 #[test]
 fn m1_aliased_write_conflict_rejected() {
-    let ctx = Context::from_cubecl(common::stub_client());
+    let (client, control) = common::stub_client_with_control();
+    let ctx = Context::from_cubecl(client);
     let root = ctx.client().empty(32 * f32::BYTE_SIZE);
     let mut alias = root.clone();
     let id = AllocationId::new();
@@ -208,6 +209,11 @@ fn m1_aliased_write_conflict_rejected() {
     assert_eq!(
         validate_pair(&ctx, &src, &dst),
         Err(Error::ConflictingAccess)
+    );
+    assert_eq!(
+        control.calls(ctx.client()),
+        [],
+        "rejected before any launch"
     );
 }
 
