@@ -13,15 +13,15 @@ exchange only. Full device-resident FMM construction needs additional work.
 ## Development
 
 Start with the [design](docs/design.md), [roadmap](docs/roadmap.md) and
-[decision index](docs/adr/README.md). This is a design bootstrap. No crate
-has been published and there is no Cargo build yet.
+[decision index](docs/adr/README.md). The crate `tetrabridge` implements the
+contexts and borrowed ranges of milestone M1. It is not published yet. The
+check commands are in the [agent instructions](AGENTS.md).
 
 This repository uses [Tetrafoundry v0.2.0](https://github.com/tetracl/tetrafoundry/blob/v0.2.0/WORKFLOW.md).
 The [agent instructions](AGENTS.md) select the five bundled skills.
-After reviewing the initial design, ask an agent to **Plan milestone M1**.
-The plan goes through a pull request before task issues are created.
-M1 includes the Rust scaffold and check commands. M2 exercises Tetraleaf.
-M3 tests both consumers after Tetraloma M26.
+Each milestone gets a plan in `docs/plans/` and a gate review in
+`docs/reviews/`. M2 exercises Tetraleaf. M3 tests both consumers after
+Tetraloma M26.
 
 Keep consumer changes in their own repositories. Integration fixtures
 use explicit checkout revisions in a separate test application so the
