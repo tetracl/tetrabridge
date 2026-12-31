@@ -25,7 +25,10 @@ fn gpu_client() -> cubecl::client::Client {
 }
 
 #[test]
-#[ignore = "pending M1.T2"]
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "needs a GPU: enable the feature metal or cuda"
+)]
 fn m1_context_identity_same_gpu() {
     let ctx = Context::from_cubecl(gpu_client());
     let cloned = ctx.clone();

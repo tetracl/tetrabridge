@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
 
 use cubecl::bytes::Bytes;
 use cubecl::client::Client;
@@ -33,8 +33,47 @@ static NEXT_STUB_DEVICE: AtomicU16 = AtomicU16::new(1);
 /// Mock limits: `empty` returns independent handles per descriptor, `read` returns empty
 /// bytes (do not call `Client::read_one` on stub handles), and `launch` is a no-op.
 pub fn stub_client() -> Client {
+    stub_client_with_control().0
+}
+
+/// Like [`stub_client`], with a control to script `sync` and to see what reached the server.
+pub fn stub_client_with_control() -> (Client, Arc<StubControl>) {
     let device_id = DeviceId::new(0x7F00, NEXT_STUB_DEVICE.fetch_add(1, Ordering::Relaxed));
-    Client::init(device_id, StubServer::new(device_id))
+    let server = StubServer::new(device_id);
+    let control = server.control.clone();
+    (Client::init(device_id, server), control)
+}
+
+/// How the next `sync` of a [`StubServer`] ends.
+#[derive(Debug, Clone, Copy, Default)]
+pub enum SyncOutcome {
+    #[default]
+    Complete,
+    Fail,
+    Panic,
+}
+
+/// Script and record of a [`StubServer`].
+#[derive(Debug, Default)]
+pub struct StubControl {
+    next_sync: Mutex<SyncOutcome>,
+    calls: Mutex<Vec<(&'static str, StreamId)>>,
+}
+
+impl StubControl {
+    /// Set how the next `sync` ends. Later ones complete again.
+    pub fn next_sync(&self, outcome: SyncOutcome) {
+        *self.next_sync.lock().unwrap() = outcome;
+    }
+
+    /// The `sync`, `read` and `write` calls that reached the server, with their streams.
+    pub fn calls(&self) -> Vec<(&'static str, StreamId)> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn record(&self, call: &'static str, stream: StreamId) {
+        self.calls.lock().unwrap().push((call, stream));
+    }
 }
 
 #[derive(Debug)]
@@ -97,6 +136,7 @@ impl ComputeStorage for StubStorage {
 #[derive(Debug)]
 pub struct StubServer {
     utilities: Arc<ServerUtilities>,
+    control: Arc<StubControl>,
 }
 
 impl StubServer {
@@ -136,6 +176,7 @@ impl StubServer {
         );
         Self {
             utilities: Arc::new(utilities),
+            control: Arc::default(),
         }
     }
 }
@@ -169,13 +210,26 @@ impl Server for StubServer {
     fn read(
         &mut self,
         _: Vec<CopyDescriptor>,
-        _: StreamId,
+        stream: StreamId,
     ) -> DynFut<Result<Vec<Bytes>, ServerError>> {
+        self.control.record("read", stream);
         Box::pin(core::future::ready(Ok(Vec::new())))
     }
-    fn write(&mut self, _: Vec<(CopyDescriptor, Bytes)>, _: StreamId) {}
-    fn sync(&mut self, _: Vec<BufferBinding>, _: StreamId) -> DynFut<Result<(), ServerError>> {
-        Box::pin(core::future::ready(Ok(())))
+    fn write(&mut self, _: Vec<(CopyDescriptor, Bytes)>, stream: StreamId) {
+        self.control.record("write", stream);
+    }
+    fn sync(&mut self, _: Vec<BufferBinding>, stream: StreamId) -> DynFut<Result<(), ServerError>> {
+        self.control.record("sync", stream);
+        let outcome = std::mem::take(&mut *self.control.next_sync.lock().unwrap());
+        let result = match outcome {
+            SyncOutcome::Complete => Ok(()),
+            SyncOutcome::Fail => Err(ServerError::Generic {
+                reason: "stub device lost".into(),
+                backtrace: BackTrace::capture(),
+            }),
+            SyncOutcome::Panic => panic!("stub server panicked"),
+        };
+        Box::pin(core::future::ready(result))
     }
     fn check(&mut self, _: Vec<BufferBinding>, _: StreamId) -> Result<(), ServerError> {
         Ok(())
