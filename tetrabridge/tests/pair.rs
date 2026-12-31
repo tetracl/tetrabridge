@@ -180,4 +180,13 @@ fn a_failed_context_is_refused_before_a_conflict() {
         Err(failure.clone())
     );
     assert_eq!(validate_pair(&ctx, &src, &dst), Err(failure));
+    // A foreign context comes first, also when the given one has failed.
+    let foreign = Context::from_cubecl(ctx.client().clone());
+    assert_eq!(
+        validate_pair(&foreign, &src, &dst),
+        Err(Error::WrongContext)
+    );
+    // SAFETY: as above.
+    let other = unsafe { BufferView::<f32>::from_handle(&foreign, &handle, id, 16, 16) }.unwrap();
+    assert_eq!(validate_pair(&ctx, &other, &dst), Err(Error::WrongContext));
 }

@@ -33,7 +33,8 @@ static NEXT_STUB_DEVICE: AtomicU16 = AtomicU16::new(1);
 /// Create an isolated host-only CubeCL `Client` backed by `StubServer` (no `cubecl-cpu`).
 ///
 /// Mock limits: `empty` returns independent handles per descriptor, `read` returns empty
-/// bytes (do not call `Client::read_one` on stub handles), and `launch` runs nothing and is only recorded.
+/// bytes (do not call `Client::read_one` on stub handles), and `launch` runs nothing and is
+/// only recorded.
 pub fn stub_client() -> Client {
     stub_client_with_control().0
 }
