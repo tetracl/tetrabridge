@@ -160,11 +160,12 @@ If a tier is not filled in, stop and ask. Do not invent the checks.
 CI (`.github/workflows/ci.yml`) runs `full` on Linux for every pull request and
 every push to the main branch, and runs Clippy on the GPU tests and compiles and
 links them for CUDA. It never runs them, and it does not build for Metal: the GPU
-part of `milestone` stays a run by hand. After a change of the GPU tests or of the
-lock file, run the Metal tests by hand too. The steps of its `host` job repeat
-`full`: change both together. The main branch is protected and takes changes only
-through pull requests whose CI passes and which are up to date with it. If a
-branch is behind, merge the main branch into it, and wait for CI on the new commit.
+part of `milestone` stays a run by hand. After a change of the GPU tests, a
+manifest, the lock file or the toolchain, also run the Metal tests by hand before
+the pull request leaves draft. The steps of its `host` job repeat `full`: change
+both together. The main branch is protected and takes changes only through pull
+requests whose CI passes and which are up to date with it. If a branch is behind,
+merge the main branch into it, and wait for CI on the new commit.
 
 ## Protected paths
 
