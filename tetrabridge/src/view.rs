@@ -340,7 +340,8 @@ impl<'a, T: Scalar> BufferViewMut<'a, T> {
 /// length the buffer argument was given. An adapter can shorten its clone of the handle by
 /// `size_in_used() - binding_len * BYTE_SIZE` bytes with `Handle::offset_end`, so that the kernel
 /// sees `binding_len` as the length of the buffer. Do not take this for protection on any backend:
-/// with CubeCL 0.11.4 on Metal, a kernel still writes past that length, also in a checked launch.
+/// with CubeCL 0.11.4 on Metal and CUDA, a kernel still writes past that length, also in a checked
+/// launch.
 #[derive(Debug)]
 pub struct BufferBinding<'a, T: Scalar> {
     handle: &'a Handle,
