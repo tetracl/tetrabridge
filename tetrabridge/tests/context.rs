@@ -100,7 +100,10 @@ fn check_failed_sync_is_sticky(outcome: SyncOutcome, message: &str) {
     // The stub would complete now, but that says nothing about the work that failed.
     assert_eq!(ctx.sync(), Err(first.clone()));
     assert_eq!(earlier_clone.sync(), Err(first.clone()));
-    assert_eq!(ctx.clone().sync(), Err(first));
+    assert_eq!(ctx.clone().sync(), Err(first.clone()));
+    // On another thread too, the failure is reported and not the thread.
+    let elsewhere = thread::scope(|scope| scope.spawn(|| ctx.sync()).join().unwrap());
+    assert_eq!(elsewhere, Err(first));
     assert_eq!(control.calls(ctx.client()).len(), 1);
 
     // The owner starts again with a new context, which is not compatible with the failed one.

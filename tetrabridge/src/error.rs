@@ -24,8 +24,8 @@ pub enum Error {
     ConflictingAccess,
     /// The supplied CubeCL handle or binding cannot be represented safely.
     UnsupportedBinding(String),
-    /// The underlying CubeCL runtime failed or is in a failed-completion state, or
-    /// [`Context::sync`](crate::Context::sync) was called on the wrong thread.
+    /// The underlying CubeCL runtime failed or is in a failed-completion state, or a context was
+    /// used to launch or synchronise work on a thread other than the one that made it.
     RuntimeFailure(String),
 }
 
