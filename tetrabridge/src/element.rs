@@ -1,3 +1,5 @@
+use core::fmt::Debug;
+
 use crate::Error;
 
 mod sealed {
@@ -11,14 +13,14 @@ mod sealed {
 /// Other crates cannot implement it:
 ///
 /// ```compile_fail
-/// #[derive(Clone, Copy)]
+/// #[derive(Clone, Copy, Debug)]
 /// struct Foreign(u32);
 ///
 /// impl tetrabridge::Scalar for Foreign {
 ///     const BYTE_SIZE: usize = 4;
 /// }
 /// ```
-pub trait Scalar: sealed::Sealed + Copy + Send + Sync + 'static {
+pub trait Scalar: sealed::Sealed + Copy + Debug + Send + Sync + 'static {
     /// Exact size of one scalar element in bytes.
     const BYTE_SIZE: usize;
 }
@@ -37,13 +39,11 @@ macro_rules! impl_scalar {
 impl_scalar!(f32, f64, u32);
 
 /// Size in bytes of `elements` scalars of type `T`, or [`Error::Overflow`].
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the views from M1.T3"))]
 pub(crate) fn byte_len<T: Scalar>(elements: usize) -> Result<usize, Error> {
     elements.checked_mul(T::BYTE_SIZE).ok_or(Error::Overflow)
 }
 
 /// Narrow an element offset or length to the kernel index type `I`, or [`Error::Overflow`].
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the views from M1.T3"))]
 pub(crate) fn narrow_index<I: TryFrom<usize>>(index: usize) -> Result<I, Error> {
     I::try_from(index).map_err(|_| Error::Overflow)
 }

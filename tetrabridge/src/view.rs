@@ -3,74 +3,202 @@ use core::ops::Range;
 
 use cubecl::server::Handle;
 
+use crate::element::{byte_len, narrow_index};
 use crate::{AllocationId, Context, Error, Scalar};
+
+/// What a readable and a writable view have in common: a checked range of one allocation.
+///
+/// Invariant: `offset + len <= capacity`, and `capacity` elements fit in `handle`.
+#[derive(Debug, Clone, Copy)]
+struct Span<'a> {
+    context: &'a Context,
+    handle: &'a Handle,
+    allocation_id: AllocationId,
+    /// First element, counted from the start of the allocation.
+    offset: usize,
+    len: usize,
+    /// Elements of the allocation, with physical padding.
+    capacity: usize,
+}
+
+impl<'a> Span<'a> {
+    fn root<T: Scalar>(
+        context: &'a Context,
+        handle: &'a Handle,
+        allocation_id: AllocationId,
+        logical_len: usize,
+        capacity: usize,
+    ) -> Result<Self, Error> {
+        context.ensure_not_failed()?;
+        if handle.service != context.client().service_id() {
+            return Err(Error::WrongContext);
+        }
+        if handle.offset_start.unwrap_or(0) != 0 || handle.offset_end.unwrap_or(0) != 0 {
+            return Err(Error::UnsupportedBinding(
+                "the handle has an offset; pass the root handle of the allocation".into(),
+            ));
+        }
+        let bytes = byte_len::<T>(capacity)?;
+        if u64::try_from(bytes).map_err(|_| Error::Overflow)? > handle.size() {
+            let limit = handle.size() / T::BYTE_SIZE as u64;
+            return Err(Error::OutOfBounds {
+                offset: 0,
+                len: capacity,
+                limit: usize::try_from(limit).unwrap_or(usize::MAX),
+            });
+        }
+        if logical_len > capacity {
+            return Err(Error::OutOfBounds {
+                offset: 0,
+                len: logical_len,
+                limit: capacity,
+            });
+        }
+        Ok(Self {
+            context,
+            handle,
+            allocation_id,
+            offset: 0,
+            len: logical_len,
+            capacity,
+        })
+    }
+
+    /// The part `range` of this span, with `range` counted from the start of the span.
+    fn slice(&self, range: Range<usize>) -> Result<Self, Error> {
+        // Absolute indices first, so that an overflow is never reported as a bounds error.
+        let offset = self
+            .offset
+            .checked_add(range.start)
+            .ok_or(Error::Overflow)?;
+        let len = range.end.checked_sub(range.start).ok_or(Error::Overflow)?;
+        let end = offset.checked_add(len).ok_or(Error::Overflow)?;
+        let limit = self.offset + self.len;
+        if end > limit {
+            return Err(Error::OutOfBounds { offset, len, limit });
+        }
+        Ok(Self {
+            offset,
+            len,
+            ..*self
+        })
+    }
+
+    fn binding<T: Scalar>(&self) -> Result<BufferBinding<'a, T>, Error> {
+        self.context.ensure_not_failed()?;
+        let binding_len = (self.offset + self.len).max(1);
+        if binding_len > self.capacity {
+            return Err(Error::UnsupportedBinding(
+                "an empty binding needs at least one backing element".into(),
+            ));
+        }
+        Ok(BufferBinding {
+            handle: self.handle,
+            binding_len,
+            offset: self.offset,
+            _marker: PhantomData,
+        })
+    }
+}
 
 /// Borrowed read-only view over a contiguous typed range of a CubeCL GPU allocation.
 #[derive(Debug)]
 pub struct BufferView<'a, T: Scalar> {
-    _context: &'a Context,
-    _handle: &'a Handle,
+    span: Span<'a>,
     _marker: PhantomData<&'a [T]>,
 }
 
 impl<T: Scalar> Clone for BufferView<'_, T> {
     fn clone(&self) -> Self {
-        Self {
-            _context: self._context,
-            _handle: self._handle,
-            _marker: PhantomData,
-        }
+        Self::from_span(self.span)
     }
 }
 
 impl<'a, T: Scalar> BufferView<'a, T> {
     /// Construct a borrowed read-only view from an owner's root CubeCL handle.
     ///
+    /// `logical_len` is the number of elements the owner makes available, `capacity` the number
+    /// of elements in the allocation, padding included.
+    ///
     /// # Safety
     /// - `handle` must be an un-offset root handle that remains live on `context`'s server for `'a`.
     /// - `allocation_id` must identify the root allocation across all aliases.
+    /// - The first `logical_len` elements must hold valid values of type `T` when they are read.
     /// - No concurrent writer (host or pending GPU work) may mutate `0..logical_len` for `'a`.
+    ///
+    /// # Errors
+    /// - [`Error::RuntimeFailure`] if a completion on `context` has failed.
+    /// - [`Error::WrongContext`] if `handle` belongs to another device than `context`. A handle
+    ///   of another context on the same device is not detected.
+    /// - [`Error::UnsupportedBinding`] if `handle` has an offset.
+    /// - [`Error::Overflow`] if the size of `capacity` elements in bytes overflows.
+    /// - [`Error::OutOfBounds`] unless `logical_len <= capacity` and `capacity` elements fit in
+    ///   `handle`.
     pub unsafe fn from_handle(
-        _context: &'a Context,
-        _handle: &'a Handle,
-        _allocation_id: AllocationId,
-        _logical_len: usize,
-        _capacity: usize,
+        context: &'a Context,
+        handle: &'a Handle,
+        allocation_id: AllocationId,
+        logical_len: usize,
+        capacity: usize,
     ) -> Result<Self, Error> {
-        todo!("implemented in M1.T3")
+        Span::root::<T>(context, handle, allocation_id, logical_len, capacity).map(Self::from_span)
     }
 
+    fn from_span(span: Span<'a>) -> Self {
+        Self {
+            span,
+            _marker: PhantomData,
+        }
+    }
+
+    /// Number of elements in the view. Padding is never counted.
     #[must_use]
     pub fn len(&self) -> usize {
-        todo!("implemented in M1.T3")
+        self.span.len
     }
 
+    /// Return whether the view has no elements, so that it launches no work.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        todo!("implemented in M1.T3")
+        self.span.len == 0
     }
 
+    /// First element of the view, counted from the start of the allocation.
     #[must_use]
     pub fn offset(&self) -> usize {
-        todo!("implemented in M1.T3")
+        self.span.offset
     }
 
+    /// Identifier of the root allocation.
     #[must_use]
     pub fn allocation_id(&self) -> AllocationId {
-        todo!("implemented in M1.T3")
+        self.span.allocation_id
     }
 
+    /// Context the allocation belongs to.
     #[must_use]
     pub fn context(&self) -> &Context {
-        todo!("implemented in M1.T3")
+        self.span.context
     }
 
-    pub fn slice(&self, _range: Range<usize>) -> Result<Self, Error> {
-        todo!("implemented in M1.T3")
+    /// Return the part `range` of this view, counted from the start of this view.
+    ///
+    /// An empty range at the end is valid.
+    ///
+    /// # Errors
+    /// - [`Error::Overflow`] if an index overflows or `range` ends before it starts.
+    /// - [`Error::OutOfBounds`] if `range` ends past the end of this view.
+    pub fn slice(&self, range: Range<usize>) -> Result<Self, Error> {
+        self.span.slice(range).map(Self::from_span)
     }
 
+    /// Export the root handle and the position of the view in it, for a kernel launch.
+    ///
+    /// # Errors
+    /// - [`Error::RuntimeFailure`] if a completion on the context has failed.
+    /// - [`Error::UnsupportedBinding`] if the view is empty and its allocation has no element.
     pub fn binding(&self) -> Result<BufferBinding<'_, T>, Error> {
-        todo!("implemented in M1.T3")
+        self.span.binding()
     }
 }
 
@@ -79,94 +207,148 @@ impl<'a, T: Scalar> BufferView<'a, T> {
 /// Writable views are neither `Copy` nor `Clone`.
 #[derive(Debug)]
 pub struct BufferViewMut<'a, T: Scalar> {
-    _context: &'a Context,
-    _handle: &'a Handle,
+    span: Span<'a>,
     _marker: PhantomData<&'a mut [T]>,
 }
 
 impl<'a, T: Scalar> BufferViewMut<'a, T> {
     /// Construct a borrowed writable view from an owner's root CubeCL handle.
     ///
+    /// `logical_len` is the number of elements the owner makes available, `capacity` the number
+    /// of elements in the allocation, padding included.
+    ///
     /// # Safety
     /// - `handle` must be an un-offset root handle that remains live on `context`'s server for `'a`.
     /// - `allocation_id` must identify the root allocation across all aliases.
+    /// - The elements read through this view must hold valid values of type `T`.
     /// - Before any kernel launch or memory access through this view, the owner must guarantee
-    ///   exclusive access across all aliases (including pending GPU work) for `'a`.
+    ///   exclusive access across all aliases (including pending GPU work) for `'a`. The borrow of
+    ///   `handle` does not exclude a clone of it.
+    ///
+    /// # Errors
+    /// As for [`BufferView::from_handle`].
     pub unsafe fn from_handle(
-        _context: &'a Context,
-        _handle: &'a mut Handle,
-        _allocation_id: AllocationId,
-        _logical_len: usize,
-        _capacity: usize,
+        context: &'a Context,
+        handle: &'a mut Handle,
+        allocation_id: AllocationId,
+        logical_len: usize,
+        capacity: usize,
     ) -> Result<Self, Error> {
-        todo!("implemented in M1.T3")
+        Span::root::<T>(context, handle, allocation_id, logical_len, capacity).map(Self::from_span)
     }
 
+    fn from_span(span: Span<'a>) -> Self {
+        Self {
+            span,
+            _marker: PhantomData,
+        }
+    }
+
+    /// Number of elements in the view. Padding is never counted.
     #[must_use]
     pub fn len(&self) -> usize {
-        todo!("implemented in M1.T3")
+        self.span.len
     }
 
+    /// Return whether the view has no elements, so that it launches no work.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        todo!("implemented in M1.T3")
+        self.span.len == 0
     }
 
+    /// First element of the view, counted from the start of the allocation.
     #[must_use]
     pub fn offset(&self) -> usize {
-        todo!("implemented in M1.T3")
+        self.span.offset
     }
 
+    /// Identifier of the root allocation.
     #[must_use]
     pub fn allocation_id(&self) -> AllocationId {
-        todo!("implemented in M1.T3")
+        self.span.allocation_id
     }
 
+    /// Context the allocation belongs to.
     #[must_use]
     pub fn context(&self) -> &Context {
-        todo!("implemented in M1.T3")
+        self.span.context
     }
 
+    /// Borrow the same range again for a shorter time.
     #[must_use]
     pub fn reborrow(&mut self) -> BufferViewMut<'_, T> {
-        todo!("implemented in M1.T3")
+        BufferViewMut::from_span(self.span)
     }
 
+    /// Borrow the same range for reading. This view cannot be written meanwhile.
     #[must_use]
     pub fn as_read(&self) -> BufferView<'_, T> {
-        todo!("implemented in M1.T3")
+        BufferView::from_span(self.span)
     }
 
-    pub fn slice_mut(&mut self, _range: Range<usize>) -> Result<BufferViewMut<'_, T>, Error> {
-        todo!("implemented in M1.T3")
+    /// Return the part `range` of this view, counted from the start of this view.
+    ///
+    /// The range is never rounded up to a vector boundary. An empty range at the end is valid.
+    ///
+    /// # Errors
+    /// As for [`BufferView::slice`].
+    pub fn slice_mut(&mut self, range: Range<usize>) -> Result<BufferViewMut<'_, T>, Error> {
+        self.span.slice(range).map(BufferViewMut::from_span)
     }
 
+    /// Export the root handle and the position of the view in it, for a kernel launch.
+    ///
+    /// # Errors
+    /// As for [`BufferView::binding`].
     pub fn binding_mut(&mut self) -> Result<BufferBinding<'_, T>, Error> {
-        todo!("implemented in M1.T3")
+        self.span.binding()
     }
 }
 
 /// Checked root-handle binding exported to a CubeCL kernel adapter.
+///
+/// The kernel binds [`binding_len`](Self::binding_len) elements from the start of
+/// [`handle`](Self::handle), and element `i` of the view is element `offset + i` of the binding.
 #[derive(Debug)]
 pub struct BufferBinding<'a, T: Scalar> {
-    _handle: &'a Handle,
+    handle: &'a Handle,
+    binding_len: usize,
+    offset: usize,
     _marker: PhantomData<&'a [T]>,
 }
 
 impl<'a, T: Scalar> BufferBinding<'a, T> {
+    /// Root handle of the allocation, without an offset.
     #[must_use]
     pub fn handle(&self) -> &'a Handle {
-        todo!("implemented in M1.T3")
+        self.handle
     }
 
+    /// Number of elements to bind, counted from the start of the allocation.
+    ///
+    /// The binding ends where the view ends, so it reaches neither padding nor later elements.
+    /// It has at least one element, also for an empty view.
     #[must_use]
     pub fn binding_len(&self) -> usize {
-        todo!("implemented in M1.T3")
+        self.binding_len
     }
 
+    /// First element of the view, counted from the start of the allocation.
     #[must_use]
     pub fn offset(&self) -> usize {
-        todo!("implemented in M1.T3")
+        self.offset
+    }
+
+    /// [`offset`](Self::offset) as the kernel index type `I`.
+    ///
+    /// Succeeds only if [`binding_len`](Self::binding_len) fits in `I` too, so that no index
+    /// into the binding overflows in the kernel.
+    ///
+    /// # Errors
+    /// [`Error::Overflow`] if the offset or the binding length does not fit in `I`.
+    pub fn offset_as<I: TryFrom<usize>>(&self) -> Result<I, Error> {
+        narrow_index::<I>(self.binding_len)?;
+        narrow_index(self.offset)
     }
 }
 
