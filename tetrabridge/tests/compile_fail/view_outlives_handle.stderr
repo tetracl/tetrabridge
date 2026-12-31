@@ -1,0 +1,37 @@
+error[E0505]: cannot move out of `handle` because it is borrowed
+  --> tests/compile_fail/view_outlives_handle.rs:13:10
+   |
+ 6 | fn view(ctx: &Context, handle: Handle) {
+   |                        ------ binding `handle` declared here
+...
+ 9 |         unsafe { BufferView::<f32>::from_handle(ctx, &handle, AllocationId::new(), 16, 16) }
+   |                                                      ------- borrow of `handle` occurs here
+...
+13 |     drop(handle);
+   |          ^^^^^^ move out of `handle` occurs here
+14 |     let _ = part.len();
+   |             ---- borrow later used here
+   |
+help: consider cloning the value if the performance cost is acceptable
+   |
+ 9 |         unsafe { BufferView::<f32>::from_handle(ctx, &handle.clone(), AllocationId::new(), 16, 16) }
+   |                                                             ++++++++
+
+error[E0505]: cannot move out of `handle` because it is borrowed
+  --> tests/compile_fail/view_outlives_handle.rs:24:10
+   |
+18 | fn binding(ctx: &Context, handle: Handle) {
+   |                           ------ binding `handle` declared here
+...
+21 |         unsafe { BufferView::<f32>::from_handle(ctx, &handle, AllocationId::new(), 16, 16) }
+   |                                                      ------- borrow of `handle` occurs here
+...
+24 |     drop(handle);
+   |          ^^^^^^ move out of `handle` occurs here
+25 |     let _ = binding.offset();
+   |             ------- borrow later used here
+   |
+help: consider cloning the value if the performance cost is acceptable
+   |
+21 |         unsafe { BufferView::<f32>::from_handle(ctx, &handle.clone(), AllocationId::new(), 16, 16) }
+   |                                                             ++++++++

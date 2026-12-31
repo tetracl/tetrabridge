@@ -218,7 +218,25 @@ fn m1_aliased_write_conflict_rejected() {
 }
 
 #[test]
-#[ignore = "pending M1.T5"]
 fn m1_view_lifetime_compile_fail() {
+    // Sorted. A fixture that is missing here or in the directory is an error.
+    let fixtures = [
+        "derived_view_escapes_reborrow.rs",
+        "scalar_is_sealed.rs",
+        "view_escapes_owner.rs",
+        "view_mut_escapes_owner.rs",
+        "view_mut_exclusive.rs",
+        "view_mut_needs_exclusive_handle.rs",
+        "view_mut_not_copy_or_clone.rs",
+        "view_outlives_handle.rs",
+    ];
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/compile_fail");
+    let mut found: Vec<String> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".rs"))
+        .collect();
+    found.sort();
+    assert_eq!(found, fixtures);
     trybuild::TestCases::new().compile_fail("tests/compile_fail/*.rs");
 }

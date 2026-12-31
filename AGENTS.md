@@ -164,6 +164,7 @@ A change of behaviour here stops the task; ask first.
 | Path | What must not change | Check |
 | --- | --- | --- |
 | `Cargo.toml`, `Cargo.lock`, `tetrabridge/Cargo.toml` | The normal and build dependency graph of `tetrabridge` has no MPI, Tetraloma, Tetraleaf or CubeCL CPU, and no CubeCL backend feature, optional ones included | `cargo test -p tetrabridge --test accept m1_core_dependency_graph` |
+| `tetrabridge/tests/compile_fail/` | Every fixture stays and fails to compile with the recorded error: views cannot outlive their owner, writable views are exclusive and neither `Copy` nor `Clone`, `Scalar` is sealed. A new toolchain or dependency may change the wording of an error, never its cause | `cargo test -p tetrabridge --test accept m1_view_lifetime_compile_fail` |
 
 ## Lessons
 
