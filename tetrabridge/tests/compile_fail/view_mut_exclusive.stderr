@@ -1,0 +1,39 @@
+error[E0499]: cannot borrow `view` as mutable more than once at a time
+ --> tests/compile_fail/view_mut_exclusive.rs:7:13
+  |
+6 |     let again = view.reborrow();
+  |                 ---- first mutable borrow occurs here
+7 |     let _ = view.binding_mut();
+  |             ^^^^ second mutable borrow occurs here
+8 |     let _ = again.len();
+  |             ----- first borrow later used here
+
+error[E0502]: cannot borrow `view` as mutable because it is also borrowed as immutable
+  --> tests/compile_fail/view_mut_exclusive.rs:14:13
+   |
+13 |     let read = view.as_read();
+   |                ---- immutable borrow occurs here
+14 |     let _ = view.binding_mut();
+   |             ^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
+15 |     let _ = read.len();
+   |             ---- immutable borrow later used here
+
+error[E0499]: cannot borrow `view` as mutable more than once at a time
+  --> tests/compile_fail/view_mut_exclusive.rs:21:16
+   |
+20 |     let low = view.slice_mut(0..8).unwrap();
+   |               ---- first mutable borrow occurs here
+21 |     let high = view.slice_mut(8..16).unwrap();
+   |                ^^^^ second mutable borrow occurs here
+22 |     let _ = (low.len(), high.len());
+   |              --- first borrow later used here
+
+error[E0499]: cannot borrow `view` as mutable more than once at a time
+  --> tests/compile_fail/view_mut_exclusive.rs:28:18
+   |
+27 |     let first = view.binding_mut().unwrap();
+   |                 ---- first mutable borrow occurs here
+28 |     let second = view.binding_mut().unwrap();
+   |                  ^^^^ second mutable borrow occurs here
+29 |     let _ = (first.offset(), second.offset());
+   |              ----- first borrow later used here

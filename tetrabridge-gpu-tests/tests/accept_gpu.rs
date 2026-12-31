@@ -1,4 +1,6 @@
-use tetrabridge::{AllocationId, BufferView, BufferViewMut, Context, Error, Scalar};
+use cubecl::prelude::*;
+use cubecl::server::Handle;
+use tetrabridge::{AllocationId, BufferView, BufferViewMut, Context, Error, Scalar, validate_pair};
 
 fn gpu_client() -> cubecl::client::Client {
     #[cfg(feature = "cuda")]
@@ -90,4 +92,141 @@ fn metal_is_the_native_runtime() {
     let client = gpu_client();
     assert_eq!(client.name(), "metal");
     cubecl::future::reader::read_sync(client.sync()).expect("sync on the Metal device");
+}
+
+/// Copy `len` elements between two ranges, each given by its offset in the bound root.
+#[cube(launch)]
+fn copy_range<N: Numeric>(src: &[N], dst: &mut [N], src_offset: u32, dst_offset: u32, len: u32) {
+    let i = ABSOLUTE_POS;
+    if i < len as usize {
+        dst[dst_offset as usize + i] = src[src_offset as usize + i];
+    }
+}
+
+/// Run [`copy_range`] the way a consumer does: validate, bind, launch, wait.
+fn copy_on_device<T: Scalar + Numeric>(
+    ctx: &Context,
+    src: &BufferView<'_, T>,
+    dst: &mut BufferViewMut<'_, T>,
+) -> Result<(), Error> {
+    validate_pair(ctx, src, dst)?;
+    let (src, dst) = (src.binding()?, dst.binding_mut()?);
+    assert_eq!(src.len(), dst.len());
+    if dst.is_empty() {
+        return Ok(());
+    }
+    let len = u32::try_from(dst.len()).unwrap();
+    // SAFETY: both handles are live and at least as long as their bindings, and the kernel stays
+    // inside the ranges that `validate_pair` has accepted.
+    let (src_arg, dst_arg) = unsafe {
+        (
+            BufferArg::from_raw_parts(src.handle().clone(), src.binding_len()),
+            BufferArg::from_raw_parts(dst.handle().clone(), dst.binding_len()),
+        )
+    };
+    copy_range::launch::<T>(
+        ctx.client(),
+        CubeCount::Static(len.div_ceil(16), 1, 1),
+        CubeDim::new_1d(16),
+        src_arg,
+        dst_arg,
+        src.offset_as()?,
+        dst.offset_as()?,
+        len,
+    );
+    ctx.sync()
+}
+
+/// Bytes of an allocation on the device, so that a comparison has no tolerance.
+fn read_bits(ctx: &Context, handle: &Handle) -> Vec<u8> {
+    ctx.client().check([handle]).expect("the kernel ran");
+    ctx.client().read_one(handle.clone()).unwrap().to_vec()
+}
+
+fn check_kernel_writes_only_the_view<T: Scalar + Numeric + CubeElement>(ctx: &Context) {
+    let value = |i: usize| T::from_int(i as i64 + 1);
+    let guard = T::from_int(777);
+    let (from, to) = (1, 3);
+    for len in [0usize, 1, 15, 16, 17, 101] {
+        let logical = to + len;
+        for capacity in [logical, logical.next_multiple_of(16)] {
+            let values: Vec<T> = (0..capacity).map(value).collect();
+            let mut expected = vec![guard; capacity];
+            let src = ctx.client().create_from_slice(T::as_bytes(&values));
+            let mut dst = ctx.client().create_from_slice(T::as_bytes(&expected));
+            expected[to..to + len].copy_from_slice(&values[from..from + len]);
+            // SAFETY: both are root handles of `ctx` with initialised elements, and only this
+            // test uses them, one operation at a time.
+            let (src, mut dst_root) = unsafe {
+                let (a, b) = (AllocationId::new(), AllocationId::new());
+                (
+                    BufferView::<T>::from_handle(ctx, &src, a, logical, capacity).unwrap(),
+                    BufferViewMut::<T>::from_handle(ctx, &mut dst, b, logical, capacity).unwrap(),
+                )
+            };
+            copy_on_device(
+                ctx,
+                &src.slice(from..from + len).unwrap(),
+                &mut dst_root.slice_mut(to..to + len).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                read_bits(ctx, &dst),
+                T::as_bytes(&expected),
+                "length {len}, capacity {capacity}"
+            );
+        }
+    }
+}
+
+/// Two handles of one allocation: an overlap is refused and changes nothing, adjacent ranges work.
+fn check_aliases<T: Scalar + Numeric + CubeElement>(ctx: &Context) {
+    let mut expected: Vec<T> = (0..32).map(|i| T::from_int(i + 1)).collect();
+    let handle = ctx.client().create_from_slice(T::as_bytes(&expected));
+    let mut alias = handle.clone();
+    let id = AllocationId::new();
+    // SAFETY: both handles are the root of one allocation of `ctx` with one ID. `validate_pair`
+    // keeps the ranges apart, and only this test uses them, one operation at a time.
+    let (src, mut dst) = unsafe {
+        (
+            BufferView::<T>::from_handle(ctx, &handle, id, 32, 32).unwrap(),
+            BufferViewMut::<T>::from_handle(ctx, &mut alias, id, 32, 32).unwrap(),
+        )
+    };
+    let low = src.slice(0..16).unwrap();
+    assert_eq!(
+        copy_on_device(ctx, &low, &mut dst.slice_mut(15..31).unwrap()),
+        Err(Error::ConflictingAccess)
+    );
+    assert_eq!(read_bits(ctx, &handle), T::as_bytes(&expected));
+
+    copy_on_device(ctx, &low, &mut dst.slice_mut(16..32).unwrap()).unwrap();
+    expected.copy_within(0..16, 16);
+    assert_eq!(read_bits(ctx, &handle), T::as_bytes(&expected));
+}
+
+#[test]
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "needs a GPU: enable the feature metal or cuda"
+)]
+fn a_kernel_writes_exactly_the_bound_view() {
+    let ctx = Context::from_cubecl(gpu_client());
+    check_kernel_writes_only_the_view::<f32>(&ctx);
+    check_kernel_writes_only_the_view::<u32>(&ctx);
+    #[cfg(feature = "cuda")]
+    check_kernel_writes_only_the_view::<f64>(&ctx);
+}
+
+#[test]
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "needs a GPU: enable the feature metal or cuda"
+)]
+fn aliases_of_one_allocation_are_kept_apart() {
+    let ctx = Context::from_cubecl(gpu_client());
+    check_aliases::<f32>(&ctx);
+    check_aliases::<u32>(&ctx);
+    #[cfg(feature = "cuda")]
+    check_aliases::<f64>(&ctx);
 }

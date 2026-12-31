@@ -1,0 +1,8 @@
+error[E0515]: cannot return value referencing function parameter `handle`
+ --> tests/compile_fail/view_mut_escapes_owner.rs:7:5
+  |
+7 |     unsafe { BufferViewMut::from_handle(ctx, &mut handle, AllocationId::new(), 16, 16) }.unwrap()
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^-----------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |     |                                        |
+  |     |                                        `handle` is borrowed here
+  |     returns a value referencing data owned by the current function

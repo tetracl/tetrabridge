@@ -1,0 +1,26 @@
+error[E0621]: explicit lifetime required in the type of `view`
+ --> tests/compile_fail/derived_view_escapes_reborrow.rs:6:5
+  |
+6 |     view.reborrow()
+  |     ^^^^^^^^^^^^^^^ lifetime `'a` required
+  |
+  = help: see <https://doc.rust-lang.org/nomicon/borrow-splitting.html> for more information about lifetime errors related to mutable references
+
+error[E0621]: explicit lifetime required in the type of `view`
+  --> tests/compile_fail/derived_view_escapes_reborrow.rs:11:5
+   |
+11 |     view.as_read()
+   |     ^^^^^^^^^^^^^^ lifetime `'a` required
+   |
+help: add explicit lifetime `'a` to the type of `view`
+   |
+10 | fn downgrade<'a>(view: &'a BufferViewMut<'a, f32>) -> BufferView<'a, f32> {
+   |                         ++
+
+error[E0621]: explicit lifetime required in the type of `view`
+  --> tests/compile_fail/derived_view_escapes_reborrow.rs:16:5
+   |
+16 |     view.slice_mut(0..8).unwrap()
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ lifetime `'a` required
+   |
+   = help: see <https://doc.rust-lang.org/nomicon/borrow-splitting.html> for more information about lifetime errors related to mutable references

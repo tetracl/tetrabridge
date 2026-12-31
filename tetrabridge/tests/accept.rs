@@ -218,7 +218,6 @@ fn m1_aliased_write_conflict_rejected() {
 }
 
 #[test]
-#[ignore = "pending M1.T5"]
 fn m1_view_lifetime_compile_fail() {
     trybuild::TestCases::new().compile_fail("tests/compile_fail/*.rs");
 }
