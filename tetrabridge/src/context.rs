@@ -36,8 +36,12 @@ impl AllocationId {
 ///
 /// A context belongs to the thread that made it: that thread submits all work, on one CubeCL
 /// stream. By default CubeCL gives each thread its own stream, and [`sync`](Self::sync) covers
-/// the stream it is called on only. It checks the thread, but it cannot see the stream. It
-/// therefore reports success for the wrong stream if the stream changes on the same thread:
+/// the stream it is called on only. `sync`, [`validate_pair`](crate::validate_pair) and the
+/// bindings of a view therefore refuse other threads. Work submitted through
+/// [`client`](Self::client) without them is not checked.
+///
+/// The thread is checked, but the stream cannot be seen. `sync` therefore reports success for
+/// the wrong stream if the stream changes on the same thread:
 /// through a scoped override such as CubeCL's `Stream::enter`, through `Client::set_stream`, or
 /// between tasks under the `per-task` stream policy. Do not use these with a context.
 #[derive(Clone)]
@@ -110,12 +114,7 @@ impl Context {
     /// - The call came from a thread other than the one that made the context. Nothing was
     ///   waited for, and the context stays usable.
     pub fn sync(&self) -> Result<(), Error> {
-        self.ensure_not_failed()?;
-        if thread::current().id() != self.shared.submitter {
-            return Err(Error::RuntimeFailure(
-                "sync must be called on the thread that made the context".into(),
-            ));
-        }
+        self.ensure_usable_here()?;
         // CubeCL raises a panic of its device thread again here. The completion failed then too.
         let failure = match catch_unwind(AssertUnwindSafe(|| read_sync(self.client.sync()))) {
             Ok(Ok(())) => return self.ensure_not_failed(),
@@ -125,6 +124,17 @@ impl Context {
         // If a failure is already recorded, the first one stays.
         let _ = self.shared.failure.set(failure);
         self.ensure_not_failed()
+    }
+
+    /// Check that no completion has failed and that this thread may submit work.
+    pub(crate) fn ensure_usable_here(&self) -> Result<(), Error> {
+        self.ensure_not_failed()?;
+        if thread::current().id() != self.shared.submitter {
+            return Err(Error::RuntimeFailure(
+                "a context submits and synchronises work only on the thread that made it".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Return the recorded failure if a completion on this context has failed.
