@@ -8,11 +8,14 @@ pub enum Error {
     WrongContext,
     /// A requested range exceeds logical length or backing capacity.
     OutOfBounds {
+        /// First element of the requested range.
         offset: usize,
+        /// Number of elements requested.
         len: usize,
+        /// Number of elements available.
         limit: usize,
     },
-    /// Element or byte arithmetic overflowed.
+    /// Element or byte arithmetic overflowed, or an index does not fit its narrower type.
     Overflow,
     /// Overlapping accesses to the same allocation with at least one writer.
     ConflictingAccess,
@@ -23,9 +26,82 @@ pub enum Error {
 }
 
 impl fmt::Display for Error {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!("implemented in M1.T1")
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::WrongContext => f.write_str("resources do not share a compatible context"),
+            Self::OutOfBounds { offset, len, limit } => write!(
+                f,
+                "range of {len} elements at offset {offset} exceeds the limit of {limit} elements"
+            ),
+            Self::Overflow => {
+                f.write_str("element or byte count exceeds the range of its integer type")
+            }
+            Self::ConflictingAccess => {
+                f.write_str("overlapping accesses to one allocation with at least one writer")
+            }
+            Self::UnsupportedBinding(reason) => write!(f, "unsupported binding: {reason}"),
+            Self::RuntimeFailure(reason) => write!(f, "CubeCL runtime failure: {reason}"),
+        }
     }
 }
 
 impl std::error::Error for Error {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one_of_each() -> [Error; 6] {
+        [
+            Error::WrongContext,
+            Error::OutOfBounds {
+                offset: 3,
+                len: 99,
+                limit: 101,
+            },
+            Error::Overflow,
+            Error::ConflictingAccess,
+            Error::UnsupportedBinding("host buffer".into()),
+            Error::RuntimeFailure("device lost".into()),
+        ]
+    }
+
+    #[test]
+    fn variants_and_messages_are_distinct() {
+        let errors = one_of_each();
+        for (i, a) in errors.iter().enumerate() {
+            assert!(!a.to_string().is_empty());
+            for b in &errors[i + 1..] {
+                assert_ne!(a, b);
+                assert_ne!(a.to_string(), b.to_string());
+            }
+        }
+    }
+
+    #[test]
+    fn messages_carry_the_details() {
+        let [_, bounds, _, _, binding, runtime] = one_of_each();
+        assert_eq!(
+            bounds.to_string(),
+            "range of 99 elements at offset 3 exceeds the limit of 101 elements"
+        );
+        assert!(binding.to_string().ends_with(": host buffer"));
+        assert!(runtime.to_string().ends_with(": device lost"));
+    }
+
+    #[test]
+    fn out_of_bounds_message_does_not_overflow() {
+        let err = Error::OutOfBounds {
+            offset: usize::MAX,
+            len: usize::MAX,
+            limit: 0,
+        };
+        assert!(err.to_string().contains(&usize::MAX.to_string()));
+    }
+
+    #[test]
+    fn is_a_thread_safe_std_error() {
+        fn check<E: std::error::Error + Send + Sync + 'static>() {}
+        check::<Error>();
+    }
+}
