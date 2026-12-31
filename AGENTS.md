@@ -157,6 +157,11 @@ stated reason.
 
 If a tier is not filled in, stop and ask. Do not invent the checks.
 
+CI (`.github/workflows/ci.yml`) runs `full` on Linux for every pull request, and
+compiles the GPU tests for CUDA and Metal. It never runs them, because the
+hosted runners have no suitable GPU: the GPU part of `milestone` stays a run by
+hand. The main branch takes changes only through pull requests whose CI passes.
+
 ## Protected paths
 
 A change of behaviour here stops the task; ask first.
