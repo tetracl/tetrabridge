@@ -74,10 +74,7 @@ fn sync_from_another_thread_is_refused_and_does_not_poison() {
     let (client, control) = stub_client_with_control();
     let ctx = Context::from_cubecl(client);
     let elsewhere = thread::scope(|scope| scope.spawn(|| ctx.sync()).join().unwrap());
-    assert!(
-        matches!(&elsewhere, Err(Error::RuntimeFailure(reason)) if reason.contains("thread")),
-        "got {elsewhere:?}"
-    );
+    assert_eq!(elsewhere, Err(Error::WrongThread));
     assert_eq!(
         control.calls(ctx.client()),
         [],

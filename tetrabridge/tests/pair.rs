@@ -209,13 +209,9 @@ fn a_pair_is_refused_on_another_thread() {
     let high = dst.slice_mut(8..16).unwrap();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            let refused = validate_pair(&ctx, &low, &high).unwrap_err();
-            assert!(
-                matches!(&refused, Error::RuntimeFailure(reason) if reason.contains("thread")),
-                "got {refused:?}"
-            );
+            assert_eq!(validate_pair(&ctx, &low, &high), Err(Error::WrongThread));
             // The thread is reported before a conflict, a foreign context before the thread.
-            assert_eq!(validate_pair(&ctx, &src, &high), Err(refused));
+            assert_eq!(validate_pair(&ctx, &src, &high), Err(Error::WrongThread));
             assert_eq!(
                 validate_pair(&foreign, &low, &high),
                 Err(Error::WrongContext)

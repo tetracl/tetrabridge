@@ -6,6 +6,9 @@ use core::fmt;
 pub enum Error {
     /// Two resources do not share a compatible [`Context`](crate::Context).
     WrongContext,
+    /// Work was launched or synchronised on a thread other than the one that made the
+    /// [`Context`](crate::Context). The context stays usable on its own thread.
+    WrongThread,
     /// A requested range exceeds logical length or backing capacity.
     ///
     /// Indices are elements counted from the start of the allocation, not of a subview.
@@ -24,8 +27,7 @@ pub enum Error {
     ConflictingAccess,
     /// The supplied CubeCL handle or binding cannot be represented safely.
     UnsupportedBinding(String),
-    /// The underlying CubeCL runtime failed or is in a failed-completion state, or a context was
-    /// used to launch or synchronise work on a thread other than the one that made it.
+    /// The underlying CubeCL runtime failed or is in a failed-completion state.
     RuntimeFailure(String),
 }
 
@@ -33,6 +35,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::WrongContext => f.write_str("resources do not share a compatible context"),
+            Self::WrongThread => f.write_str(
+                "a context submits and synchronises work only on the thread that made it",
+            ),
             Self::OutOfBounds { offset, len, limit } => write!(
                 f,
                 "range of {len} elements at offset {offset} exceeds the limit at element {limit}"
@@ -55,9 +60,10 @@ impl std::error::Error for Error {}
 mod tests {
     use super::*;
 
-    fn one_of_each() -> [Error; 6] {
+    fn one_of_each() -> [Error; 7] {
         [
             Error::WrongContext,
+            Error::WrongThread,
             Error::OutOfBounds {
                 offset: 3,
                 len: 99,
@@ -84,7 +90,7 @@ mod tests {
 
     #[test]
     fn messages_carry_the_details() {
-        let [_, bounds, _, _, binding, runtime] = one_of_each();
+        let [_, _, bounds, _, _, binding, runtime] = one_of_each();
         assert_eq!(
             bounds.to_string(),
             "range of 99 elements at offset 3 exceeds the limit at element 101"

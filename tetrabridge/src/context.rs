@@ -37,9 +37,10 @@ impl AllocationId {
 /// A context belongs to the thread that made it: that thread submits all work, on one CubeCL
 /// stream. By default CubeCL gives each thread its own stream, and [`sync`](Self::sync) covers
 /// the stream it is called on only. `sync`, [`validate_pair`](crate::validate_pair) and the
-/// methods that make a binding of a view therefore refuse other threads. The launch itself is
-/// not checked: a binding can be moved to another thread, and [`client`](Self::client) submits
-/// from any thread. `sync` then reports success without covering that work.
+/// methods that make a binding of a view therefore refuse other threads, and a binding cannot be
+/// moved to one. The launch itself is not checked: a handle taken from a binding can be moved, and
+/// [`client`](Self::client) submits from any thread. `sync` then reports success without covering
+/// that work.
 ///
 /// The stream is not checked either. All of these calls succeed, and `sync` covers the wrong
 /// stream, if the stream changes on the same thread:
@@ -106,15 +107,14 @@ impl Context {
     ///
     /// # Errors
     ///
-    /// [`Error::RuntimeFailure`] in two cases:
-    /// - The completion failed. Any error or panic of CubeCL's `sync` counts. The borrowed
-    ///   ranges may still be in use, so the context and all its clones stay failed: every later
-    ///   call returns the first failure without waiting. To go on, the owner establishes that
-    ///   the device is safe to use and makes a new context. The new one fails again if the
-    ///   fault persists: CubeCL's Metal runtime keeps it for the stream, and after a fault in a
-    ///   kernel CUDA refuses the device until the process ends.
-    /// - The call came from a thread other than the one that made the context. Nothing was
-    ///   waited for, and the context stays usable.
+    /// - [`Error::RuntimeFailure`] if the completion failed. Any error or panic of CubeCL's `sync`
+    ///   counts. The borrowed ranges may still be in use, so the context and all its clones stay
+    ///   failed: every later call returns the first failure without waiting. To go on, the owner
+    ///   establishes that the device is safe to use and makes a new context. The new one fails
+    ///   again if the fault persists: CubeCL's Metal runtime keeps it for the stream, and after a
+    ///   fault in a kernel CUDA refuses the device until the process ends.
+    /// - [`Error::WrongThread`] if the call came from a thread other than the one that made the
+    ///   context. Nothing was waited for, and the context stays usable.
     pub fn sync(&self) -> Result<(), Error> {
         self.ensure_usable_here()?;
         // CubeCL raises a panic of its device thread again here. The completion failed then too.
@@ -132,9 +132,7 @@ impl Context {
     pub(crate) fn ensure_usable_here(&self) -> Result<(), Error> {
         self.ensure_not_failed()?;
         if thread::current().id() != self.shared.submitter {
-            return Err(Error::RuntimeFailure(
-                "a context submits and synchronises work only on the thread that made it".into(),
-            ));
+            return Err(Error::WrongThread);
         }
         Ok(())
     }

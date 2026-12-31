@@ -2,9 +2,7 @@ use cubecl::prelude::*;
 use cubecl::server::Handle;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use tetrabridge::{
-    AllocationId, BufferBinding, BufferView, BufferViewMut, Context, Error, Scalar, validate_pair,
-};
+use tetrabridge::{AllocationId, BufferView, BufferViewMut, Context, Error, Scalar, validate_pair};
 
 /// Let one test at a time use the GPU, so that no other test disturbs a time measurement.
 fn exclusive_gpu() -> MutexGuard<'static, ()> {
@@ -140,14 +138,6 @@ fn copy_range<N: Numeric>(src: &[N], dst: &mut [N], src_offset: u32, dst_offset:
     }
 }
 
-/// The handle of a binding without the part after the binding. CubeCL takes the length of a buffer
-/// from the handle, so this makes the kernel see `binding_len` elements.
-fn shortened<T: Scalar>(binding: &BufferBinding<'_, T>) -> Handle {
-    let handle = binding.handle().clone();
-    let rest = handle.size_in_used() - (binding.binding_len() * T::BYTE_SIZE) as u64;
-    handle.offset_end(rest)
-}
-
 /// Run [`copy_range`] the way a consumer does: validate, bind, launch, wait.
 fn copy_on_device<T: Scalar + Numeric>(
     ctx: &Context,
@@ -165,8 +155,8 @@ fn copy_on_device<T: Scalar + Numeric>(
     // inside the ranges that `validate_pair` has accepted.
     let (src_arg, dst_arg) = unsafe {
         (
-            BufferArg::from_raw_parts(shortened(&src), src.binding_len()),
-            BufferArg::from_raw_parts(shortened(&dst), dst.binding_len()),
+            BufferArg::from_raw_parts(src.kernel_handle(), src.binding_len()),
+            BufferArg::from_raw_parts(dst.kernel_handle(), dst.binding_len()),
         )
     };
     copy_range::launch::<T>(
@@ -421,7 +411,7 @@ fn written_through_a_shortened_handle(ctx: &Context, checked: bool) -> Vec<u32> 
     let mut root = root.unwrap();
     let mut view = root.slice_mut(0..16).unwrap();
     let binding = view.binding_mut().unwrap();
-    let short = shortened(&binding);
+    let short = binding.kernel_handle();
     assert_eq!(short.size_in_used(), 16 * 4);
     let (count, dim) = (CubeCount::Static(1, 1, 1), CubeDim::new_1d(64));
     // SAFETY: the contract of a launch is broken on purpose, because the 64 units write past the 16
