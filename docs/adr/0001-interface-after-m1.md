@@ -102,3 +102,9 @@ Option 3. The additions cost least now, before the first adapter exists.
 > Accept the ADR with the recommended Option 3
 
 2026-12-31, said to the agent in a session.
+
+Note by the agent, not part of the maintainer's words: the review of #25 found
+that the wording listed for section 5, Behaviour, also covered read-only access,
+against the rule that two read-only accesses may overlap. The design therefore
+says "for the elements an operation accesses through a writable view". The old
+text had the same limit ("a writable lease").

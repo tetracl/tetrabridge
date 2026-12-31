@@ -117,8 +117,9 @@ BufferBinding<'a, T>::offset_as<I: TryFrom<usize>>(&self) -> Result<I, Error>
 ```
 
 `kernel_handle` returns a clone of the root handle that ends at `binding_len`.
-The binding types, `from_handle`, `is_empty`, `slice_mut`, `binding` and
-`binding_mut` were added by ADR-0001.
+ADR-0001 added the signatures of `from_handle`, `is_empty`, `slice_mut`,
+`binding`, `binding_mut` and the binding types. `BufferBindingMut` and
+`kernel_handle` are new with it.
 
 The owner adapter supplies the root handle, allocation ID, context, scalar
 type, logical length, physical capacity and lifetime. Use a private or
@@ -137,8 +138,8 @@ Two read-only accesses may overlap. Adjacent ranges do not overlap.
 
 An exclusive borrow of a wrapper cannot exclude a second shared wrapper.
 The producer must guarantee exclusion across all aliases for the elements an
-operation accesses, from its launch until it has completed (ADR-0001). Until
-that is demonstrated,
+operation accesses through a writable view, from its launch until it has
+completed (ADR-0001). Until that is demonstrated,
 keep the foreign write boundary unsafe or reject the operation. Pair checks
 alone cannot prove global exclusion. A safe read export also needs protection
 against concurrent writers. A shortened handle tells a kernel where the view
