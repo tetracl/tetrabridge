@@ -94,10 +94,10 @@ BufferView<'a, T>::allocation_id(&self) -> AllocationId
 BufferView<'a, T>::context(&self) -> &Context
 BufferView<'a, T>::slice(&self, range: Range<usize>) -> Result<BufferView<'a, T>, Error>
 BufferView<'a, T>::binding(&self) -> Result<BufferBinding<'_, T>, Error>
-// BufferViewMut has the same len, is_empty, offset, allocation_id and context.
 unsafe BufferViewMut<'a, T>::from_handle(context: &'a Context, handle: &'a mut Handle,
     allocation_id: AllocationId, logical_len: usize, capacity: usize)
     -> Result<BufferViewMut<'a, T>, Error>
+BufferViewMut<'a, T>::is_empty(&self) -> bool
 BufferViewMut<'a, T>::slice_mut(&mut self, range: Range<usize>)
     -> Result<BufferViewMut<'_, T>, Error>
 BufferViewMut<'a, T>::binding_mut(&mut self) -> Result<BufferBindingMut<'_, T>, Error>
@@ -117,8 +117,8 @@ BufferBinding<'a, T>::offset_as<I: TryFrom<usize>>(&self) -> Result<I, Error>
 ```
 
 `kernel_handle` returns a clone of the root handle that ends at `binding_len`.
-The binding types, `from_handle`, `is_empty` and `slice_mut` were added by
-ADR-0001.
+The binding types, `from_handle`, `is_empty`, `slice_mut`, `binding` and
+`binding_mut` were added by ADR-0001.
 
 The owner adapter supplies the root handle, allocation ID, context, scalar
 type, logical length, physical capacity and lifetime. Use a private or
