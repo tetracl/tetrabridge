@@ -35,17 +35,21 @@ impl AllocationId {
 /// [`from_cubecl`](Self::from_cubecl) are never compatible, not even on the same device.
 ///
 /// A context belongs to the thread that made it: that thread submits all work, on one CubeCL
-/// stream. CubeCL picks the stream from the calling thread, so work submitted elsewhere is
-/// not covered by [`sync`](Self::sync). Do not change the stream of the client or the stream
-/// policy of CubeCL while the context is in use.
+/// stream. By default CubeCL gives each thread its own stream, and [`sync`](Self::sync) covers
+/// the stream it is called on only. It checks the thread, but it cannot see the stream. It
+/// therefore reports success for the wrong stream if the stream changes on the same thread:
+/// through a scoped override such as CubeCL's `Stream::enter`, through `Client::set_stream`, or
+/// between tasks under the `per-task` stream policy. Do not use these with a context.
 #[derive(Clone)]
 pub struct Context {
     client: Client,
-    /// The address of the shared state is the identity token.
     shared: Arc<Shared>,
 }
 
+/// What all clones of a context have in common.
 struct Shared {
+    /// Process-unique identity.
+    token: u64,
     submitter: ThreadId,
     /// Why a completion failed. Set once and never cleared.
     failure: OnceLock<String>,
@@ -54,7 +58,7 @@ struct Shared {
 impl fmt::Debug for Context {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Context")
-            .field("token", &Arc::as_ptr(&self.shared))
+            .field("token", &self.shared.token)
             .field("failure", &self.shared.failure.get())
             .finish_non_exhaustive()
     }
@@ -66,9 +70,11 @@ impl Context {
     /// Call this on the thread that will submit the work.
     #[must_use]
     pub fn from_cubecl(client: Client) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
             client,
             shared: Arc::new(Shared {
+                token: NEXT.fetch_add(1, Ordering::Relaxed),
                 submitter: thread::current().id(),
                 failure: OnceLock::new(),
             }),
@@ -84,7 +90,7 @@ impl Context {
     /// Return whether `self` and `other` share the same context identity token.
     #[must_use]
     pub fn compatible_with(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.shared, &other.shared)
+        self.shared.token == other.shared.token
     }
 
     /// Wait for submitted work on this context's ordered stream to complete.
@@ -96,9 +102,11 @@ impl Context {
     /// # Errors
     ///
     /// [`Error::RuntimeFailure`] in two cases:
-    /// - The completion failed. The borrowed ranges may still be in use, so the context and all
-    ///   its clones stay failed: every later call returns the first failure without waiting. To
-    ///   go on, the owner establishes that the device is safe to use and makes a new context.
+    /// - The completion failed. Any error or panic of CubeCL's `sync` counts. The borrowed
+    ///   ranges may still be in use, so the context and all its clones stay failed: every later
+    ///   call returns the first failure without waiting. To go on, the owner establishes that
+    ///   the device is safe to use and makes a new context. The new one fails again if CubeCL
+    ///   keeps the fault on the stream, as its Metal runtime does.
     /// - The call came from a thread other than the one that made the context. Nothing was
     ///   waited for, and the context stays usable.
     pub fn sync(&self) -> Result<(), Error> {
@@ -120,7 +128,7 @@ impl Context {
     }
 
     /// Return the recorded failure if a completion on this context has failed.
-    fn ensure_not_failed(&self) -> Result<(), Error> {
+    pub(crate) fn ensure_not_failed(&self) -> Result<(), Error> {
         match self.shared.failure.get() {
             Some(reason) => Err(Error::RuntimeFailure(reason.clone())),
             None => Ok(()),

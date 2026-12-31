@@ -58,6 +58,15 @@ fn sync_waits_on_the_submitting_stream_without_a_transfer() {
 }
 
 #[test]
+fn sync_returns_only_after_the_completion() {
+    let (client, control) = stub_client_with_control();
+    let ctx = Context::from_cubecl(client);
+    control.next_sync(SyncOutcome::CompleteLater);
+    assert_eq!(ctx.sync(), Ok(()));
+    assert!(control.completed_later());
+}
+
+#[test]
 fn sync_from_another_thread_is_refused_and_does_not_poison() {
     let (client, control) = stub_client_with_control();
     let ctx = Context::from_cubecl(client);

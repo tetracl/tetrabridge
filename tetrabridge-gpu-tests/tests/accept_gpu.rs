@@ -38,6 +38,7 @@ fn m1_context_identity_same_gpu() {
     assert!(cloned.compatible_with(&ctx));
     assert!(!ctx.compatible_with(&independent));
     assert!(!independent.compatible_with(&ctx));
+    cloned.sync().expect("sync on the device");
 }
 
 /// The feature `metal` runs on CubeCL's native Metal runtime, as in the consumers,

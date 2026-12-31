@@ -1,7 +1,9 @@
 #![allow(dead_code)]
 
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
+use std::time::Duration;
 
 use cubecl::bytes::Bytes;
 use cubecl::client::Client;
@@ -49,6 +51,8 @@ pub fn stub_client_with_control() -> (Client, Arc<StubControl>) {
 pub enum SyncOutcome {
     #[default]
     Complete,
+    /// Complete on another thread, some time after the call.
+    CompleteLater,
     Fail,
     Panic,
 }
@@ -58,6 +62,7 @@ pub enum SyncOutcome {
 pub struct StubControl {
     next_sync: Mutex<SyncOutcome>,
     calls: Mutex<Vec<(&'static str, StreamId)>>,
+    completed_later: AtomicBool,
 }
 
 impl StubControl {
@@ -69,6 +74,11 @@ impl StubControl {
     /// The `sync`, `read` and `write` calls that reached the server, with their streams.
     pub fn calls(&self) -> Vec<(&'static str, StreamId)> {
         self.calls.lock().unwrap().clone()
+    }
+
+    /// Whether a `CompleteLater` sync has completed.
+    pub fn completed_later(&self) -> bool {
+        self.completed_later.load(Ordering::SeqCst)
     }
 
     fn record(&self, call: &'static str, stream: StreamId) {
@@ -223,6 +233,24 @@ impl Server for StubServer {
         let outcome = std::mem::take(&mut *self.control.next_sync.lock().unwrap());
         let result = match outcome {
             SyncOutcome::Complete => Ok(()),
+            SyncOutcome::CompleteLater => {
+                let control = self.control.clone();
+                let mut started = false;
+                return Box::pin(core::future::poll_fn(move |cx| {
+                    if control.completed_later() {
+                        return Poll::Ready(Ok(()));
+                    }
+                    if !std::mem::replace(&mut started, true) {
+                        let (control, waker) = (control.clone(), cx.waker().clone());
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(50));
+                            control.completed_later.store(true, Ordering::SeqCst);
+                            waker.wake();
+                        });
+                    }
+                    Poll::Pending
+                }));
+            }
             SyncOutcome::Fail => Err(ServerError::Generic {
                 reason: "stub device lost".into(),
                 backtrace: BackTrace::capture(),
