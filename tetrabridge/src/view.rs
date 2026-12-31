@@ -96,7 +96,7 @@ impl<'a> Span<'a> {
     }
 
     fn binding<T: Scalar>(&self) -> Result<BufferBinding<'a, T>, Error> {
-        self.context.ensure_not_failed()?;
+        self.context.ensure_usable_here()?;
         let binding_len = (self.offset + self.len).max(1);
         if binding_len > self.capacity {
             return Err(Error::UnsupportedBinding(
@@ -212,7 +212,8 @@ impl<'a, T: Scalar> BufferView<'a, T> {
     /// Export the root handle and the position of the view in it, for a kernel launch.
     ///
     /// # Errors
-    /// - [`Error::RuntimeFailure`] if a completion on the context has failed.
+    /// - [`Error::RuntimeFailure`] if a completion on the context has failed, or on a thread other
+    ///   than the one that made the context.
     /// - [`Error::UnsupportedBinding`] if the view is empty and its allocation has no element.
     pub fn binding(&self) -> Result<BufferBinding<'_, T>, Error> {
         self.span.binding()
@@ -330,6 +331,9 @@ impl<'a, T: Scalar> BufferViewMut<'a, T> {
 /// Element `i` of the view is element [`offset`](Self::offset)` + i` of [`handle`](Self::handle),
 /// and the kernel needs the first [`binding_len`](Self::binding_len) elements of the handle.
 ///
+/// The adapter must launch on the thread that made the context. This is checked when the binding
+/// is made, not when it is used, see [`Context`].
+///
 /// The adapter must keep the kernel inside the view: it launches over [`len`](Self::len) elements,
 /// none if the view is empty, and passes the offset and that length to the kernel. Nothing else
 /// does this. CubeCL takes the length of a buffer from the used size of the handle, whatever
@@ -408,7 +412,8 @@ impl<'a, T: Scalar> BufferBinding<'a, T> {
 ///
 /// # Errors
 /// - [`Error::WrongContext`] if `src` or `dst` belongs to a context not compatible with `ctx`.
-/// - [`Error::RuntimeFailure`] if a completion on the context has failed.
+/// - [`Error::RuntimeFailure`] if a completion on the context has failed, or on a thread other
+///   than the one that made the context.
 /// - [`Error::ConflictingAccess`] if the ranges overlap in one allocation.
 pub fn validate_pair<T: Scalar>(
     ctx: &Context,
@@ -418,7 +423,7 @@ pub fn validate_pair<T: Scalar>(
     if !ctx.compatible_with(src.context()) || !ctx.compatible_with(dst.context()) {
         return Err(Error::WrongContext);
     }
-    ctx.ensure_not_failed()?;
+    ctx.ensure_usable_here()?;
     if src.span.overlaps(&dst.span) {
         return Err(Error::ConflictingAccess);
     }

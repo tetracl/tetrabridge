@@ -190,3 +190,37 @@ fn a_failed_context_is_refused_before_a_conflict() {
     let other = unsafe { BufferView::<f32>::from_handle(&foreign, &handle, id, 16, 16) }.unwrap();
     assert_eq!(validate_pair(&ctx, &other, &dst), Err(Error::WrongContext));
 }
+
+#[test]
+fn a_pair_is_refused_on_another_thread() {
+    let ctx = Context::from_cubecl(stub_client());
+    let foreign = Context::from_cubecl(ctx.client().clone());
+    let handle = ctx.client().empty(64);
+    let mut alias = handle.clone();
+    let id = AllocationId::new();
+    // SAFETY: the stub server has no memory and runs no kernel, so nothing is ever accessed.
+    let (src, mut dst) = unsafe {
+        (
+            BufferView::<f32>::from_handle(&ctx, &handle, id, 16, 16).unwrap(),
+            BufferViewMut::<f32>::from_handle(&ctx, &mut alias, id, 16, 16).unwrap(),
+        )
+    };
+    let low = src.slice(0..8).unwrap();
+    let high = dst.slice_mut(8..16).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let refused = validate_pair(&ctx, &low, &high).unwrap_err();
+            assert!(
+                matches!(&refused, Error::RuntimeFailure(reason) if reason.contains("thread")),
+                "got {refused:?}"
+            );
+            // The thread is reported before a conflict, a foreign context before the thread.
+            assert_eq!(validate_pair(&ctx, &src, &high), Err(refused));
+            assert_eq!(
+                validate_pair(&foreign, &low, &high),
+                Err(Error::WrongContext)
+            );
+        });
+    });
+    assert_eq!(validate_pair(&ctx, &low, &high), Ok(()));
+}

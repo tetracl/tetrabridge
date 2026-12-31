@@ -267,3 +267,28 @@ fn a_failed_context_gives_no_root_views_and_no_bindings() {
     assert_eq!(before_mut.binding_mut().unwrap_err(), failure);
     assert_eq!(view::<f32>(&ctx, &handle, 16, 16).unwrap_err(), failure);
 }
+
+#[test]
+fn bindings_from_another_thread_are_refused_and_do_not_poison() {
+    let ctx = context();
+    let handle = ctx.client().empty(64);
+    let mut dst = ctx.client().empty(64);
+    let read = view::<f32>(&ctx, &handle, 16, 16).unwrap();
+    let mut write = view_mut::<f32>(&ctx, &mut dst, 16, 16).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for refused in [
+                read.binding().unwrap_err(),
+                write.binding_mut().unwrap_err(),
+            ] {
+                assert!(
+                    matches!(&refused, Error::RuntimeFailure(reason) if reason.contains("thread")),
+                    "got {refused:?}"
+                );
+            }
+        });
+    });
+    assert!(read.binding().is_ok());
+    assert!(write.binding_mut().is_ok());
+    assert_eq!(ctx.sync(), Ok(()));
+}
