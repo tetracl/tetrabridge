@@ -30,11 +30,11 @@ Check addition and byte conversion before narrowing to any kernel index type.
 No implicit precision conversions. Test f32 and u32 on Metal and CUDA, plus
 f64 on CUDA where supported. The transfer oracle compares bits, with zero
 tolerance. Error paths return Result before launching or altering a destination.
-Use distinct errors for wrong context, wrong thread, bounds, overflow,
-conflicting access, unsupported binding, wrong length (ADR-0002) and runtime
-failure. A range that ends before it starts is an overflow (ADR-0001). An adapter
-checks that the lengths of its input and output fit the operation before it calls
-the consumer (ADR-0002).
+Use distinct errors for wrong context, wrong thread, wrong stream (ADR-0003),
+bounds, overflow, conflicting access, unsupported binding, wrong length
+(ADR-0002) and runtime failure. A range that ends before it starts is an overflow
+(ADR-0001). An adapter checks that the lengths of its input and output fit the
+operation before it calls the consumer (ADR-0002).
 
 ## 4. Context and identity
 
@@ -74,6 +74,17 @@ has succeeded, the owner therefore also asks for these buffers with CubeCL's
 that writes the same range hides the failure, so ask before it. A consumer that
 writes one output in several launches checks between them (ADR-0002).
 Do not silently switch streams or synchronise by downloading data.
+A context records the CubeCL stream that is current when it is made. Bindings,
+pair validation and synchronisation refuse any other current stream. The launch
+itself is not checked. `sync` covers the stream of the context's client: the
+recorded one, or its own if the client was given with a fixed stream. An adapter
+may fix its own clone of that client to this stream with CubeCL's
+`Client::set_stream`, so that work it submits from other threads is on that stream
+too. The clone counts as the client of the context. The adapter takes the stream
+from a handle that the context's client made, on the thread of the context, right
+after a successful `sync`. `sync` covers such work if its launch call returned
+before `sync` was called. The first exchange still uses one submitting thread
+(ADR-0003).
 Bindings, pair validation and synchronisation refuse any thread other than the
 one that made the context (ADR-0001).
 
@@ -213,8 +224,15 @@ change and its executable check (ADR-0001).
 
 ## 8. Open questions
 
-- Can both consumers use CubeCL 0.11.4 unchanged after Tetraloma M26?
-  Test the shared dependency graph before choosing a common pin.
-- Which owner-side mechanism proves exclusion across shared Tetraloma
-  buffers and keeps allocations alive on asynchronous failure?
+- Does all of Tetraloma work with CubeCL 0.11.4, the version that its ADR-0109
+  chooses for M27? Its M27 is to test this, and M3 tests the shared dependency
+  graph (ADR-0003).
+- Does the mechanism of Tetraloma's ADR-0109 exclude writes through other aliases
+  of a shared buffer, on Metal and CUDA, and do allocations stay alive when work
+  fails? It uses CubeCL's `Handle::can_mut` and one stream for all work. Launch
+  arguments are not counted, so the caller has to exclude them. For work on one
+  stream, CubeCL drops its hold on a buffer when a launch is enqueued, and only the
+  order of the stream makes later reuse safe. Its M27 is to test the exclusion of
+  aliases. No test covers yet whether allocations stay alive after a failure
+  (ADR-0003).
 - Should later versions add strided views or leave these to adapters?
