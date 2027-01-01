@@ -30,8 +30,9 @@ macro_rules! for_each_type {
 
 #[test]
 fn m2_single_cubecl_runtime() {
+    // Not offline: the crates of other targets may still have to be downloaded.
     let tree = Command::new(env!("CARGO"))
-        .args(["tree", "--frozen", "--all-features", "--target", "all"])
+        .args(["tree", "--locked", "--all-features", "--target", "all"])
         .args(["--prefix", "none", "--format", "{p}", "--manifest-path"])
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
         .output()
