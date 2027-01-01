@@ -3,9 +3,11 @@
 mod common;
 
 use std::collections::HashSet;
+use std::sync::mpsc;
 use std::thread;
 
 use common::{SyncOutcome, stub_client, stub_client_with_control};
+use cubecl::client::Client;
 use cubecl_environment::stream::StreamId;
 use tetrabridge::{AllocationId, Context, Error};
 
@@ -81,6 +83,94 @@ fn sync_from_another_thread_is_refused_and_does_not_poison() {
         "no other stream was synchronised"
     );
     assert_eq!(ctx.sync(), Ok(()));
+}
+
+#[test]
+fn sync_on_another_stream_is_refused_and_does_not_poison() {
+    let (client, control) = stub_client_with_control();
+    let ctx = Context::from_cubecl(client);
+    let elsewhere = StreamId::allocate().executes(|| ctx.sync());
+    assert_eq!(elsewhere, Err(Error::WrongStream));
+    assert_eq!(
+        control.calls(ctx.client()),
+        [],
+        "no other stream was synchronised"
+    );
+    assert_eq!(ctx.sync(), Ok(()));
+
+    // On another thread the stream is another one too, and the thread is reported.
+    let thread = thread::scope(|scope| scope.spawn(|| ctx.sync()).join().unwrap());
+    assert_eq!(thread, Err(Error::WrongThread));
+
+    // A failed completion is reported before the stream.
+    control.next_sync(SyncOutcome::Fail);
+    let failure = ctx.sync().unwrap_err();
+    let elsewhere = StreamId::allocate().executes(|| ctx.sync());
+    assert_eq!(elsewhere, Err(failure));
+}
+
+#[test]
+fn a_context_made_in_an_override_belongs_to_that_stream() {
+    let (client, control) = stub_client_with_control();
+    let stream = StreamId::allocate();
+    let ctx = stream.executes(|| Context::from_cubecl(client));
+    assert_eq!(ctx.sync(), Err(Error::WrongStream));
+    assert_eq!(stream.executes(|| ctx.sync()), Ok(()));
+    assert_eq!(control.calls(ctx.client()), [("sync", stream)]);
+}
+
+/// A clone of `client` that submits to `stream` from every thread.
+fn fixed_to(client: &Client, stream: StreamId) -> Client {
+    let mut clone = client.clone();
+    // SAFETY: the stub server has no memory and runs no kernel, so nothing is ever accessed.
+    unsafe { clone.set_stream(stream) };
+    clone
+}
+
+/// What an adapter does to submit from other threads: its clone of the client keeps to the stream
+/// of a handle that the client of the context made.
+fn check_adapter_on_another_thread(
+    ctx: &Context,
+    stream: StreamId,
+) -> [(&'static str, StreamId); 3] {
+    assert_eq!(ctx.sync(), Ok(()));
+    let handle = ctx.client().empty(4);
+    assert_eq!(handle.stream, stream);
+    let clone = fixed_to(ctx.client(), handle.stream);
+    // Channels and no barriers: if one side panics, the other one does not wait for ever.
+    let (submitted, wait_submitted) = mpsc::channel();
+    let (synchronised, wait_synchronised) = mpsc::channel::<()>();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            assert_ne!(StreamId::current(), stream);
+            clone.create_from_slice(&[0; 4]);
+            submitted.send(()).unwrap();
+            // The thread runs on, so nothing is submitted only because it ends.
+            let _ = wait_synchronised.recv();
+        });
+        wait_submitted.recv().unwrap();
+        let result = ctx.sync();
+        drop(synchronised);
+        assert_eq!(result, Ok(()));
+    });
+    [("sync", stream), ("write", stream), ("sync", stream)]
+}
+
+#[test]
+fn sync_covers_a_fixed_clone_on_another_thread() {
+    let (client, control) = stub_client_with_control();
+    let ctx = Context::from_cubecl(client);
+    let expected = check_adapter_on_another_thread(&ctx, StreamId::current());
+    assert_eq!(control.calls(ctx.client()), expected);
+}
+
+#[test]
+fn sync_covers_a_fixed_clone_of_a_client_that_was_fixed_before() {
+    let (client, control) = stub_client_with_control();
+    let own = StreamId::allocate();
+    let ctx = Context::from_cubecl(fixed_to(&client, own));
+    let expected = check_adapter_on_another_thread(&ctx, own);
+    assert_eq!(control.calls(ctx.client()), expected);
 }
 
 fn check_failed_sync_is_sticky(outcome: SyncOutcome, message: &str) {

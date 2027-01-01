@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use common::{SyncOutcome, stub_client, stub_client_with_control};
 use cubecl::bytes::Bytes;
+use cubecl_environment::stream::StreamId;
 use tetrabridge::{AllocationId, BufferView, BufferViewMut, Context, Error, validate_pair};
 
 /// Check a pair of ranges of two shared handles, with one or two allocation IDs.
@@ -218,5 +219,35 @@ fn a_pair_is_refused_on_another_thread() {
             );
         });
     });
+    assert_eq!(validate_pair(&ctx, &low, &high), Ok(()));
+}
+
+#[test]
+fn a_pair_is_refused_on_another_stream() {
+    let (client, control) = stub_client_with_control();
+    let ctx = Context::from_cubecl(client);
+    let foreign = Context::from_cubecl(ctx.client().clone());
+    let handle = ctx.client().empty(64);
+    let mut alias = handle.clone();
+    let id = AllocationId::new();
+    // SAFETY: the stub server has no memory and runs no kernel, so nothing is ever accessed.
+    let (src, mut dst) = unsafe {
+        (
+            BufferView::<f32>::from_handle(&ctx, &handle, id, 16, 16).unwrap(),
+            BufferViewMut::<f32>::from_handle(&ctx, &mut alias, id, 16, 16).unwrap(),
+        )
+    };
+    let low = src.slice(0..8).unwrap();
+    let high = dst.slice_mut(8..16).unwrap();
+    StreamId::allocate().executes(|| {
+        assert_eq!(validate_pair(&ctx, &low, &high), Err(Error::WrongStream));
+        // The stream is reported before a conflict, a foreign context before the stream.
+        assert_eq!(validate_pair(&ctx, &src, &high), Err(Error::WrongStream));
+        assert_eq!(
+            validate_pair(&foreign, &low, &high),
+            Err(Error::WrongContext)
+        );
+    });
+    assert_eq!(control.calls(ctx.client()), []);
     assert_eq!(validate_pair(&ctx, &low, &high), Ok(()));
 }

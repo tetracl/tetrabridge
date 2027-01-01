@@ -95,7 +95,7 @@ impl<'a> Span<'a> {
                 < (self.offset + self.len).min(other.offset + other.len)
     }
 
-    /// The range to bind for this span, if a launch is possible on this thread.
+    /// The range to bind for this span, if a launch is possible on this thread and stream.
     fn root_range(&self) -> Result<RootRange<'a>, Error> {
         self.context.ensure_usable_here()?;
         let binding_len = (self.offset + self.len).max(1);
@@ -214,6 +214,7 @@ impl<'a, T: Scalar> BufferView<'a, T> {
     /// # Errors
     /// - [`Error::RuntimeFailure`] if a completion on the context has failed.
     /// - [`Error::WrongThread`] on a thread other than the one that made the context.
+    /// - [`Error::WrongStream`] if another stream is current than when the context was made.
     /// - [`Error::UnsupportedBinding`] if the view is empty and its allocation has no element.
     pub fn binding(&self) -> Result<BufferBinding<'_, T>, Error> {
         self.span.root_range().map(BufferBinding::from_root)
@@ -389,7 +390,9 @@ macro_rules! binding_methods {
             ///
             /// The handle, and every clone of it, is free of the guarantees of this type: it can go
             /// to another thread, a clone outlives the borrow, and nothing tells whether it may be
-            /// written. Pass it straight to a launch on this thread, and do not store it.
+            /// written. Pass it straight to a launch, and do not store it. The launch is on this
+            /// thread, or on another one through a clone of the client that is fixed to the stream
+            /// of the context, see [`Context`].
             #[must_use]
             pub fn handle(&self) -> &'a Handle {
                 self.root.handle
@@ -401,8 +404,8 @@ macro_rules! binding_methods {
             /// buffer argument was given. With this handle the kernel sees `binding_len`. For an
             /// empty view at offset 0 that is one element, which no kernel may access.
             ///
-            /// The limits of [`handle`](Self::handle) apply: pass it straight to a launch on this
-            /// thread, and do not store it.
+            /// The limits of [`handle`](Self::handle) apply: pass it straight to a launch, and do not
+            /// store it.
             #[must_use]
             pub fn kernel_handle(&self) -> Handle {
                 let handle = self.root.handle.clone();
@@ -476,6 +479,7 @@ binding_methods!(BufferBindingMut);
 /// - [`Error::WrongContext`] if `src` or `dst` belongs to a context not compatible with `ctx`.
 /// - [`Error::RuntimeFailure`] if a completion on the context has failed.
 /// - [`Error::WrongThread`] on a thread other than the one that made the context.
+/// - [`Error::WrongStream`] if another stream is current than when the context was made.
 /// - [`Error::ConflictingAccess`] if the ranges overlap in one allocation.
 pub fn validate_pair<T: Scalar>(
     ctx: &Context,

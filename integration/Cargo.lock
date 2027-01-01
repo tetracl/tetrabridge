@@ -3714,6 +3714,7 @@ name = "tetrabridge"
 version = "0.1.0"
 dependencies = [
  "cubecl",
+ "cubecl-environment",
 ]
 
 [[package]]

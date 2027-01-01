@@ -10,6 +10,11 @@ pub enum Error {
     /// that made the [`Context`](crate::Context). Nothing was launched or waited for, and the
     /// context stays usable on its own thread.
     WrongThread,
+    /// A binding, a pair check or a synchronisation was requested while another CubeCL stream was
+    /// current than when the [`Context`](crate::Context) was made, for example inside a scoped
+    /// override. Nothing was launched or waited for, and the context stays usable on its own
+    /// stream.
+    WrongStream,
     /// A requested range exceeds logical length or backing capacity.
     ///
     /// Indices are elements counted from the start of the allocation, not of a subview.
@@ -49,7 +54,11 @@ impl fmt::Display for Error {
         match self {
             Self::WrongContext => f.write_str("resources do not share a compatible context"),
             Self::WrongThread => f.write_str(
-                "a context submits and synchronises work only on the thread that made it",
+                "a context makes bindings, checks pairs and synchronises only on the thread that \
+                 made it",
+            ),
+            Self::WrongStream => f.write_str(
+                "the current CubeCL stream is not the one on which the context was made",
             ),
             Self::OutOfBounds { offset, len, limit } => write!(
                 f,
@@ -77,10 +86,11 @@ impl std::error::Error for Error {}
 mod tests {
     use super::*;
 
-    fn one_of_each() -> [Error; 8] {
+    fn one_of_each() -> [Error; 9] {
         [
             Error::WrongContext,
             Error::WrongThread,
+            Error::WrongStream,
             Error::OutOfBounds {
                 offset: 3,
                 len: 99,
@@ -111,7 +121,7 @@ mod tests {
 
     #[test]
     fn messages_carry_the_details() {
-        let [_, _, bounds, _, _, binding, length, runtime] = one_of_each();
+        let [_, _, _, bounds, _, _, binding, length, runtime] = one_of_each();
         assert_eq!(
             bounds.to_string(),
             "range of 99 elements at offset 3 exceeds the limit at element 101"
