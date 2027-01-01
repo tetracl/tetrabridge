@@ -139,9 +139,13 @@ impl<T: Element> Buffer<T> {
 ///
 /// # Safety
 /// For each view it gets, and everything it derives from one, `consumer` must
-/// - submit every access before it returns or panics, on this thread and through the context of the view;
-/// - read `src` only, and access no element outside the view;
+/// - submit every access before it returns or panics, through the context of the view, on this
+///   thread and on its current CubeCL stream (see [`Context`]);
+/// - not write `src`, and access no element outside the views;
 /// - keep no handle that it takes from a binding, and no clone of one.
+///
+/// # Panics
+/// If the consumer panics, after the wait. A failure of its work is not reported then.
 ///
 /// # Errors
 /// The error of the consumer, else [`Error::RuntimeFailure`] if its work failed, or a kernel that

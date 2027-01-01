@@ -1,6 +1,6 @@
 //! The producer, the exchange with reference consumers, and the allocation check, without Tetraleaf.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, Instant};
 
 use cubecl::prelude::*;
@@ -249,7 +249,8 @@ fn spin(out: &mut [u32], rounds: u32) {
     out[ABSOLUTE_POS] = x;
 }
 
-/// The time of `lend` when its consumer panics after a long launch, and of a wait after that.
+/// The time of `lend` when its consumer panics after a long launch, and of a wait after that. The
+/// method is that of `sync_waits_for_the_kernel` in `tetrabridge-gpu-tests`.
 #[test]
 #[cfg_attr(
     not(any(feature = "metal", feature = "cuda")),
@@ -267,7 +268,10 @@ fn lend_waits_for_a_consumer_that_panics() {
             let out = unsafe { BufferArg::from_raw_parts(dst.kernel_handle(), dst.binding_len()) };
             let count = CubeCount::Static(1, 1, 1);
             spin::launch(ctx.client(), count, CubeDim::new_1d(64), out, rounds);
-            assert!(!panics, "the consumer panics");
+            if panics {
+                // Without the panic hook, whose time would count as waiting.
+                resume_unwind(Box::new("the consumer panics"));
+            }
             Ok(())
         };
         let start = Instant::now();

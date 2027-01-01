@@ -91,8 +91,9 @@ fn overflowing_ranges_launch_nothing() {
     let mut huge = Handle::new(service, stream, 4 * capacity as u64);
     let (small_id, huge_id) = (AllocationId::new(), AllocationId::new());
     let before = adapter.counters();
-    // SAFETY: both handles are of `ctx`, each with its own ID, and nothing is pending on them. The
-    // exchanges have to be refused before they access an element, so `huge` needs no memory.
+    // SAFETY: both handles are of `ctx`, each with its own ID, and nothing is pending on them.
+    // `huge` breaks the rule of a live allocation on purpose. The exchanges have to be refused
+    // before they access an element.
     let outcomes = unsafe {
         let src = BufferView::<u32>::from_handle(&ctx, &huge, huge_id, capacity, capacity);
         let dst = BufferViewMut::from_handle(&ctx, &mut small, small_id, n, n);
