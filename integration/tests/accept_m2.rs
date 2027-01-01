@@ -1,0 +1,161 @@
+//! Acceptance tests of M2 (docs/plans/M2.md).
+
+use std::process::Command;
+
+use tetrabridge::{Context, Error};
+use tetrabridge_integration::allocations::{Allocated, allocated_during};
+use tetrabridge_integration::device::{exclusive_gpu, gpu_client};
+use tetrabridge_integration::producer::{Buffer, Element, GUARD, lend};
+use tetrabridge_integration::round_trip;
+use tetrabridge_integration::tetraleaf::Adapter;
+
+const LENGTHS: [usize; 6] = [0, 1, 15, 16, 17, 101];
+
+/// Run `$check::<T>()` for each test type of the device.
+macro_rules! for_each_type {
+    ($check:ident) => {
+        $check::<f32>();
+        $check::<u32>();
+        #[cfg(feature = "cuda")]
+        $check::<f64>();
+    };
+}
+
+#[test]
+#[ignore = "pending M2.T1"]
+fn m2_single_cubecl_runtime() {
+    let tree = Command::new(env!("CARGO"))
+        .args(["tree", "--frozen", "--all-features", "--target", "all"])
+        .args(["--prefix", "none", "--format", "{p}", "--manifest-path"])
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+        .output()
+        .expect("cargo tree failed to spawn");
+    assert!(
+        tree.status.success(),
+        "{}",
+        String::from_utf8_lossy(&tree.stderr)
+    );
+    let tree = String::from_utf8_lossy(&tree.stdout);
+    // Version and source, without the mark of a repeated entry.
+    let resolved = |name: &str| {
+        let mut found: Vec<&str> = tree
+            .lines()
+            .filter(|line| line.split(' ').next() == Some(name))
+            .map(|line| line.trim_end_matches(" (*)"))
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    };
+    for name in ["cubecl-runtime", "tetrabridge", "tetraleaf-kernels"] {
+        let found = resolved(name);
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+    }
+}
+
+#[test]
+#[ignore = "pending M2.T1"]
+fn m2_round_trip() {
+    let _gpu = exclusive_gpu();
+    let ctx = Context::from_cubecl(gpu_client());
+    for n in LENGTHS {
+        round_trip(&ctx, n).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "pending M2.T1"]
+fn m2_guards_preserved() {
+    fn check<T: Element>() {
+        let (offset, n) = (3, 17);
+        let ctx = Context::from_cubecl(gpu_client());
+        let mut adapter = Adapter::attach(&ctx).unwrap();
+        adapter.prepare_reverse(n).unwrap();
+        for capacity in [offset + n + 1, 32] {
+            let mut src = Buffer::<T>::guarded(&ctx, n, n).unwrap();
+            let mut dst = Buffer::<T>::guarded(&ctx, capacity, capacity).unwrap();
+            src.write_sequence(0..n).unwrap();
+            lend(&src, &mut dst, |src, mut dst| {
+                adapter.reverse(src, dst.slice_mut(offset..offset + n)?)
+            })
+            .unwrap();
+
+            let mut expected = vec![T::from_int(GUARD); capacity];
+            for (i, value) in expected[offset..offset + n].iter_mut().enumerate() {
+                *value = T::from_int((n - i) as i64);
+            }
+            assert_eq!(dst.read_bits().unwrap(), T::as_bytes(&expected));
+        }
+    }
+    let _gpu = exclusive_gpu();
+    for_each_type!(check);
+}
+
+#[test]
+#[ignore = "pending M2.T1"]
+fn m2_foreign_context_launches_nothing() {
+    fn check<T: Element>() {
+        let n = 17;
+        let (own, foreign) = (
+            Context::from_cubecl(gpu_client()),
+            Context::from_cubecl(gpu_client()),
+        );
+        let mut adapter = Adapter::attach(&own).unwrap();
+        adapter.prepare_reverse(n).unwrap();
+        for (src_ctx, dst_ctx) in [(&foreign, &own), (&own, &foreign), (&foreign, &foreign)] {
+            let mut src = Buffer::<T>::guarded(src_ctx, n, n).unwrap();
+            let mut dst = Buffer::<T>::guarded(dst_ctx, n, n).unwrap();
+            src.write_sequence(0..n).unwrap();
+            let (before, bits) = (adapter.counters(), dst.read_bits().unwrap());
+            let outcome = lend(&src, &mut dst, |src, dst| adapter.reverse(src, dst));
+            assert_eq!(outcome, Err(Error::WrongContext));
+            assert_eq!(adapter.counters(), before);
+            assert_eq!(dst.read_bits().unwrap(), bits);
+        }
+    }
+    let _gpu = exclusive_gpu();
+    for_each_type!(check);
+}
+
+#[test]
+#[ignore = "pending M2.T1"]
+fn m2_no_replacement_buffers() {
+    fn check<T: Element>() {
+        let ctx = Context::from_cubecl(gpu_client());
+        let mut adapter = Adapter::attach(&ctx).unwrap();
+        // Exactly zero, because Tetraleaf's gather takes slices and scalars only, and CubeCL needs no
+        // buffer of its own for these, see `allocated_during`.
+        for n in LENGTHS.into_iter().chain([1 << 16]) {
+            adapter.prepare_reverse(n).unwrap();
+            let mut src = Buffer::<T>::guarded(&ctx, n, n.max(1)).unwrap();
+            let mut dst = Buffer::<T>::guarded(&ctx, n, n.max(1)).unwrap();
+            src.write_sequence(0..n).unwrap();
+            let before = adapter.counters();
+            let (outcome, allocated) = allocated_during(&ctx, || {
+                lend(&src, &mut dst, |src, dst| adapter.reverse(src, dst))
+            })
+            .unwrap();
+            outcome.unwrap();
+            let none = Allocated {
+                buffers: 0,
+                bytes: 0,
+            };
+            assert_eq!(allocated, none, "length {n}");
+
+            let after = adapter.counters();
+            assert_eq!(after.launches - before.launches, u64::from(n > 0));
+            assert_eq!(
+                (after.uploads, after.downloads),
+                (before.uploads, before.downloads)
+            );
+            // Read through the handle of the producer, so the kernel wrote the supplied allocation.
+            let mut expected: Vec<T> = (0..n).map(|i| T::from_int((n - i) as i64)).collect();
+            if n == 0 {
+                expected.push(T::from_int(GUARD));
+            }
+            assert_eq!(dst.read_bits().unwrap(), T::as_bytes(&expected));
+        }
+    }
+    let _gpu = exclusive_gpu();
+    for_each_type!(check);
+}

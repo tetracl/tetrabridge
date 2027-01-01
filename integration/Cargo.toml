@@ -1,0 +1,23 @@
+# A workspace of its own, so that nothing of a consumer reaches the manifests, the lock file or the
+# dependency graph of `tetrabridge` (docs/plans/M2.md).
+[workspace]
+resolver = "3"
+
+[package]
+name = "tetrabridge-integration"
+description = "Exchange of GPU buffers between a standalone producer and a consumer of tetrabridge"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[features]
+default = []
+# CubeCL's native Metal runtime, as in tetrabridge-gpu-tests.
+metal = ["cubecl/metal-native"]
+cuda = ["cubecl/cuda"]
+
+[dependencies]
+cubecl = { version = "=0.11.4", default-features = false, features = ["std"] }
+tetrabridge = { path = "../tetrabridge" }
