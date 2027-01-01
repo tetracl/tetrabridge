@@ -1,6 +1,6 @@
 # ADR-0002: Evidence for transfers, error for lengths and failed launches before M3
 
-Status: Proposed (second version)
+Status: Accepted (second version)
 Date: 2027-01-01
 Decision issue: #44
 Raised by: M2 gate findings G6, G12 and G13 (`docs/reviews/M2.md`, #41)
@@ -119,8 +119,8 @@ the criterion of M3 as accepted.
   there".
 - Interfaces and tests:
   - `Error::WrongLength { expected: usize, actual: usize }`, for the first view that
-    does not fit, the input before the output. If the operation itself has no length, the input
-    sets it and the output is the wrong one. The enum is `non_exhaustive`, so no
+    does not fit, the input before the output. If the operation itself has no length,
+    the input sets it and the output is the wrong one. The enum is `non_exhaustive`, so no
     caller breaks. `validate_pair` does not check lengths, because a kernel may have
     an input and an output of different lengths. The list of variants in the tests of
     `error.rs` gets the new one.
@@ -148,9 +148,14 @@ question). The common CubeCL pin stays open until M3 (first question).
 
 ## Decision
 
-Open for this version.
+> yes, accept adr 2 and merge #46
 
-The maintainer said of the first version, in a session on 2027-01-01: "accept adr 2".
+2027-01-01, said to the agent in a session. The agent had asked about this second
+version, recommended option 2 and listed its four points. No reviewer had read the
+corrections made after the second review.
+
+Before that, the maintainer said of the first version, in a session on the same day:
+"accept adr 2".
 That version recommended the present option 3 and said that transfers cannot be
 counted with an unchanged CubeCL. Its independent review (#46), which was not finished
 then, found that this is wrong. The edits of the design and the roadmap were undone on

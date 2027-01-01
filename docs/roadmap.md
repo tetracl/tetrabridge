@@ -59,4 +59,4 @@ Acceptance:
 
 Out of scope: Changes to M26 benchmarks, mesh field packing, distributed execution and the C ABI.
 
-Runs: Local Mac Metal and CUDA with both adapters, after Tetraloma M26 and its proposed M27 adapter.
+Runs: Local Mac Metal and CUDA with both adapters, after the adapter of Tetraloma's M27 is merged there (ADR-0002).
