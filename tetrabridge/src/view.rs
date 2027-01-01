@@ -390,7 +390,9 @@ macro_rules! binding_methods {
             ///
             /// The handle, and every clone of it, is free of the guarantees of this type: it can go
             /// to another thread, a clone outlives the borrow, and nothing tells whether it may be
-            /// written. Pass it straight to a launch on this thread, and do not store it.
+            /// written. Pass it straight to a launch, and do not store it. The launch is on this
+            /// thread, or on another one through a clone of the client that is fixed to the stream
+            /// of the context, see [`Context`].
             #[must_use]
             pub fn handle(&self) -> &'a Handle {
                 self.root.handle
@@ -402,8 +404,8 @@ macro_rules! binding_methods {
             /// buffer argument was given. With this handle the kernel sees `binding_len`. For an
             /// empty view at offset 0 that is one element, which no kernel may access.
             ///
-            /// The limits of [`handle`](Self::handle) apply: pass it straight to a launch on this
-            /// thread, and do not store it.
+            /// The limits of [`handle`](Self::handle) apply: pass it straight to a launch, and do not
+            /// store it.
             #[must_use]
             pub fn kernel_handle(&self) -> Handle {
                 let handle = self.root.handle.clone();

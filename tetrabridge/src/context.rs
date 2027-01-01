@@ -46,24 +46,29 @@ impl AllocationId {
 /// # What is not checked
 ///
 /// The launch itself. A handle taken from a binding can be moved, and [`client`](Self::client)
-/// submits from any thread and inside an override. That work is on another stream, and a later
-/// `sync` reports success without covering it.
+/// submits from any thread and inside an override. Unless the client was given to the context with
+/// a fixed stream, that work is on another stream, and a later `sync` reports success without
+/// covering it.
 ///
 /// # Work from other threads
 ///
 /// An adapter that submits from other threads does so through its own clone of the client, which it
-/// fixes to the stream of the context with `Client::set_stream`:
+/// fixes with `Client::set_stream` to the stream that `sync` covers:
 ///
 /// - It takes the stream from a handle that [`client`](Self::client) made (`Handle::stream`), on the
-///   thread of the context, right after a successful `sync`. This is right also if the client was
-///   given to the context with a fixed stream, which `sync` then covers.
+///   thread of the context, right after a successful `sync`. It does not take the current stream,
+///   which is another one if the client was given to the context with a fixed stream.
+/// - It keeps the rules for access of [`BufferView::from_handle`](crate::BufferView::from_handle)
+///   and [`BufferViewMut::from_handle`](crate::BufferViewMut::from_handle) for the work of all
+///   threads together.
 /// - `sync` covers a launch through this clone if the launch call returned before `sync` was called.
 /// - `Client::memory_persistent_allocation` and `Client::memory_dedicated_allocation` ignore the
-///   fixed stream and use the one of the calling thread.
+///   fixed stream and use the current one, so they have no effect on what the clone allocates from
+///   another thread.
 ///
-/// Do not use `Client::set_stream` with a context in any other way. Nothing finds a clone that is
-/// not fixed, or is fixed to another stream: `sync` succeeds and misses its work, and a read after
-/// it can return the old data of a buffer that this work still writes.
+/// Do not use `Client::set_stream` on a clone in any other way. Nothing finds a clone that is not
+/// fixed, or is fixed to another stream: `sync` succeeds and misses its work, and a read after it
+/// can return the old data of a buffer that this work still writes.
 #[derive(Clone)]
 pub struct Context {
     client: Client,

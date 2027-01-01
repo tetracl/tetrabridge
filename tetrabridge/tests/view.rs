@@ -289,7 +289,8 @@ fn bindings_from_another_thread_are_refused_and_do_not_poison() {
 
 #[test]
 fn bindings_on_another_stream_are_refused_and_do_not_poison() {
-    let ctx = context();
+    let (client, control) = stub_client_with_control();
+    let ctx = Context::from_cubecl(client);
     let handle = ctx.client().empty(64);
     let mut dst = ctx.client().empty(64);
     let read = view::<f32>(&ctx, &handle, 16, 16).unwrap();
@@ -298,6 +299,7 @@ fn bindings_on_another_stream_are_refused_and_do_not_poison() {
         assert_eq!(read.binding().unwrap_err(), Error::WrongStream);
         assert_eq!(write.binding_mut().unwrap_err(), Error::WrongStream);
     });
+    assert_eq!(control.calls(ctx.client()), []);
     assert!(read.binding().is_ok());
     assert!(write.binding_mut().is_ok());
     assert_eq!(ctx.sync(), Ok(()));

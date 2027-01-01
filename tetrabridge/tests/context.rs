@@ -3,7 +3,7 @@
 mod common;
 
 use std::collections::HashSet;
-use std::sync::Barrier;
+use std::sync::mpsc;
 use std::thread;
 
 use common::{SyncOutcome, stub_client, stub_client_with_control};
@@ -137,18 +137,21 @@ fn check_adapter_on_another_thread(
     let handle = ctx.client().empty(4);
     assert_eq!(handle.stream, stream);
     let clone = fixed_to(ctx.client(), handle.stream);
-    let (submitted, synchronised) = (Barrier::new(2), Barrier::new(2));
+    // Channels and no barriers: if one side panics, the other one does not wait for ever.
+    let (submitted, wait_submitted) = mpsc::channel();
+    let (synchronised, wait_synchronised) = mpsc::channel::<()>();
     thread::scope(|scope| {
-        scope.spawn(|| {
+        scope.spawn(move || {
             assert_ne!(StreamId::current(), stream);
             clone.create_from_slice(&[0; 4]);
-            submitted.wait();
+            submitted.send(()).unwrap();
             // The thread runs on, so nothing is submitted only because it ends.
-            synchronised.wait();
+            let _ = wait_synchronised.recv();
         });
-        submitted.wait();
-        assert_eq!(ctx.sync(), Ok(()));
-        synchronised.wait();
+        wait_submitted.recv().unwrap();
+        let result = ctx.sync();
+        drop(synchronised);
+        assert_eq!(result, Ok(()));
     });
     [("sync", stream), ("write", stream), ("sync", stream)]
 }

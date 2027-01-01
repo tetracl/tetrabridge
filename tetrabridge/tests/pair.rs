@@ -224,7 +224,8 @@ fn a_pair_is_refused_on_another_thread() {
 
 #[test]
 fn a_pair_is_refused_on_another_stream() {
-    let ctx = Context::from_cubecl(stub_client());
+    let (client, control) = stub_client_with_control();
+    let ctx = Context::from_cubecl(client);
     let foreign = Context::from_cubecl(ctx.client().clone());
     let handle = ctx.client().empty(64);
     let mut alias = handle.clone();
@@ -247,5 +248,6 @@ fn a_pair_is_refused_on_another_stream() {
             Err(Error::WrongContext)
         );
     });
+    assert_eq!(control.calls(ctx.client()), []);
     assert_eq!(validate_pair(&ctx, &low, &high), Ok(()));
 }

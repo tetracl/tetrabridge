@@ -1,7 +1,7 @@
 use cubecl::client::Client;
 use cubecl::prelude::*;
 use cubecl::server::Handle;
-use std::sync::{Barrier, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 use tetrabridge::{AllocationId, BufferView, BufferViewMut, Context, Error, Scalar, validate_pair};
 
@@ -341,22 +341,29 @@ fn sync_waits_for_the_kernel() {
 fn sync_after_launch_elsewhere(ctx: &Context, client: &Client, rounds: u32) -> [Duration; 2] {
     let handle = ctx.client().create_from_slice(u32::as_bytes(&[1; 64]));
     ctx.sync().unwrap();
-    let (launched, measured) = (Barrier::new(2), Barrier::new(2));
+    // Channels and no barriers: if one side panics, the other one does not wait for ever.
+    let (launched, wait_launched) = mpsc::channel();
+    let (measured, wait_measured) = mpsc::channel::<()>();
+    let handle = &handle;
     std::thread::scope(|scope| {
-        let worker = scope.spawn(|| {
-            launch_spin(client, &handle, rounds);
-            launched.wait();
+        let worker = scope.spawn(move || {
+            let wait = || cubecl::future::reader::read_sync(client.sync()).unwrap();
+            // The first work on a stream also creates it, so that is done before the measurement.
+            launch_spin(client, handle, 1);
+            wait();
+            launch_spin(client, handle, rounds);
+            launched.send(()).unwrap();
             // The thread runs on, so nothing is submitted only because it ends.
-            measured.wait();
+            let _ = wait_measured.recv();
             let start = Instant::now();
-            cubecl::future::reader::read_sync(client.sync()).unwrap();
+            wait();
             start.elapsed()
         });
-        launched.wait();
+        wait_launched.recv().unwrap();
         let start = Instant::now();
         let result = ctx.sync();
         let sync = start.elapsed();
-        measured.wait();
+        drop(measured);
         result.unwrap();
         [sync, worker.join().unwrap()]
     })
@@ -386,10 +393,18 @@ fn sync_waits_for_another_thread_on_the_stream_of_the_context() {
         sync >= kernel / 2 && rest <= kernel / 4,
         "fixed: sync took {sync:?}, and {rest:?} were left of a kernel of {kernel:?}"
     );
-    let [sync, rest] = sync_after_launch_elsewhere(&ctx, &plain, rounds);
+    // One success shows that `sync` does not wait here. A delay from outside can hide it, so there
+    // are three tries.
+    let mut tries = Vec::new();
+    let missed = (0..3).any(|_| {
+        let [sync, rest] = sync_after_launch_elsewhere(&ctx, &plain, rounds);
+        tries.push((sync, rest));
+        sync <= kernel / 4 && rest >= kernel / 2
+    });
     assert!(
-        sync <= kernel / 4 && rest >= kernel / 2,
-        "not fixed: sync took {sync:?}, and {rest:?} were left of a kernel of {kernel:?}"
+        missed,
+        "not fixed: times of sync and what was left of a kernel of {kernel:?}: {tries:?}. If an \
+         update of CubeCL changed this, correct the docs of `Context` and this test"
     );
 }
 
