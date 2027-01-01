@@ -24,16 +24,16 @@ server of our host tests. "GPU" is a kernel of 0.3 to 0.5 s on Metal (M3 Max) an
 | Situation | Result | Tried on |
 | --- | --- | --- |
 | Another thread launches through a clone fixed to the stream of the context, and has ended or is still running. Then `Context::sync` | `sync` takes as long as the kernel | GPU |
-| The same through a clone that is not fixed | `sync` returns within 6 ms without an error. A read afterwards takes as long as the kernel | GPU |
+| The same through a clone that is not fixed | `sync` returns within 6 ms without an error. A read afterwards takes as long as the kernel (timed after the thread had ended) | GPU |
 | The client inside the context, after its clone was fixed | unchanged | Host |
 | `Context::sync` inside a scoped override (`StreamId::executes`, `Stream::enter`) | succeeds on the stream of the override, and misses the work on the stream of the context | Host |
 | The client given to `Context::from_cubecl` has a fixed stream already | `sync` uses that stream. A clone fixed to the current stream of the thread leaves it, without an error | Host |
 | The stream of a handle that the context's client made (`Handle::stream`) | the stream of that client, whether it is fixed or not | Host, GPU if not fixed |
 
 So a fixed clone is sound if the stream is right when the clone is fixed and at each later
-`sync`. Today nothing notices when it is not. Under CubeCL's `per-task` policy the current
-stream also changes between tasks on one thread. This is from the source and was not
-tried.
+`sync`. Today nothing notices when it is not. Under CubeCL's `per-task` policy, with
+its `tokio` feature, the current stream also changes between tasks on one thread. This is
+from the source and was not tried.
 
 All threads put their work into one queue for each device, and `sync` empties it first, so
 it covers every launch whose call returned before. CubeCL's calls that open a window of a
@@ -89,16 +89,27 @@ Tetraloma's machine. For A there are four options.
    to its stream, so each clone stays on it and `sync` covers it also inside an override.
    Adapters need no `set_stream`. Cost: `tetrabridge` itself calls a function that CubeCL
    advises others not to use, and the client of the context is no longer the one that the
-   owner gave. Not tried.
+   owner gave, or loses a stream that the owner had fixed. It covers more than option 3:
+   launches through `Context::client` inside an override, and through plain clones on other
+   threads. Not tried.
 
 ## Recommendation
 
-Option 3, and the edits for B, C and D. It fits the adapter that Tetraloma has decided on,
-and the silent cases in the table become an error or are right.
+Option 3, and the edits for B, C and D. A `sync` inside an override becomes an error, and
+the stream of a handle is right also for a client that was fixed before. Tetraloma's
+adapter fits with one change, in its rule 5 (see the notes below). Option 4 covers more,
+but replaces the client that the owner gave, and makes `tetrabridge` rely on `set_stream`
+for every user and not only for an adapter that wants other threads. It can still be added
+later, because the stream of a handle stays right.
 
-**What is still not checked:** the launch itself, as for threads. Work that is launched
-through `Context::client` inside an override is on the other stream, and a `sync` outside
-succeeds without covering it. This was tried on the host.
+**What is still not checked, and stays silent:**
+
+- The launch itself, as for threads. Work that is launched through `Context::client` inside
+  an override is on the other stream, and a `sync` outside succeeds without covering it
+  (tried on the host).
+- Work from another thread through a clone that is not fixed, and a clone that an adapter
+  fixed to a wrong stream.
+- The stream of a handle given to `from_handle`. That stays a duty of the caller.
 
 ## Changes if accepted
 
@@ -107,9 +118,10 @@ succeeds without covering it. This was tried on the host.
   - 4: after "Do not silently switch streams or synchronise by downloading data." add: "A
     context records the CubeCL stream that is current when it is made. Bindings, pair
     validation and synchronisation refuse any other current stream. The launch itself is
-    not checked. An adapter may fix its own clone of the context's client to the stream of
-    the context with CubeCL's `Client::set_stream`, so that work it submits from other
-    threads is on that stream too. The clone counts as the client of the context. The
+    not checked. `sync` covers the stream of the context's client: the recorded one, or its
+    own if the client was given with a fixed stream. An adapter may fix its own clone of
+    that client to this stream with CubeCL's `Client::set_stream`, so that work it submits
+    from other threads is on that stream too. The clone counts as the client of the context. The
     adapter takes the stream from a handle that the context's client made, on the thread of
     the context, right after a successful `sync`. `sync` covers such work if its launch
     call returned before `sync` was called. The first exchange still uses one submitting
@@ -120,10 +132,10 @@ succeeds without covering it. This was tried on the host.
   - 8, second question, replace by: "Does the mechanism of Tetraloma's ADR-0109 exclude
     writes through other aliases of a shared buffer, on Metal and CUDA, and do allocations
     stay alive when work fails? It uses CubeCL's `Handle::can_mut` and one stream for all
-    work. Launch arguments are not counted, so the caller has to exclude them. CubeCL drops
-    its hold on a buffer when a launch is enqueued, and only the order of the stream makes
-    later reuse safe. Its M27 is to test the exclusion of aliases. No test covers a failure
-    yet."
+    work. Launch arguments are not counted, so the caller has to exclude them. For work
+    on one stream, CubeCL drops its hold on a buffer when a launch is enqueued, and only the
+    order of the stream makes later reuse safe. Its M27 is to test the exclusion of aliases.
+    No test covers yet whether allocations stay alive after a failure."
 - Roadmap, M3:
   - Third criterion, replace "returns an unsupported-binding error" by "returns Tetraloma's
     `UnsupportedBackend` error".
@@ -143,7 +155,8 @@ succeeds without covering it. This was tried on the host.
     the protected path and its check do not change.
   - The docs of `Context` say what is checked and what is not, allow the fixed clone, and
     name the calls that ignore a fixed stream. They and the docs and message of
-    `WrongThread` no longer say that only one thread submits work.
+    `WrongThread` no longer say that only one thread submits work. `sync`, `from_cubecl`,
+    the methods that make a binding, and `validate_pair` name the new error or the stream.
   - Host tests: in an override, `sync`, a binding and a pair check are refused, nothing
     reaches the server, and the context works again afterwards. A context made in an
     override is refused outside it. Through a clone fixed to the stream of a handle, a
@@ -156,8 +169,9 @@ succeeds without covering it. This was tried on the host.
 - Notes to Tetraloma for its plan of M27, which Tetraloma decides:
   - Rule 5 of ADR-0109 fixes the clone to the current stream, "which rule 4 has shown to be
     the stream of the context's thread". Today `Context::sync` checks the thread only. After
-    the new task it checks the stream as well. The stream of a handle from the context's
-    client is right also if that client was fixed before.
+    the new task it checks the stream as well. The new text of section 4 asks for the stream
+    of a handle from the context's client, which is right also if that client was fixed
+    before. Rule 5 as written does not meet it and needs this change.
   - Rule 11 lets the owner go on with a new context after a failed completion. After a
     fault in a kernel, CUDA refuses the device until the process ends (our test
     `a_device_fault_is_reported_and_blocks_reuse`). On Metal the stream keeps the fault, so
@@ -171,7 +185,8 @@ succeeds without covering it. This was tried on the host.
 2027-01-01, said to the agent in a session. The agent had listed the changes against the
 first version: the check in `Context` with `WrongStream` and the new direct dependency, the
 stream from a handle, the error of point D, and corrections of statements that were too
-strong. The maintainer had not seen this text.
+strong. The maintainer had not seen this text. The second review round found nothing
+blocking. No reviewer has read the corrections of wording made after it.
 
 Before that, the maintainer said of the first version, in a session on the same day:
 "accept the ADR". That version recommended the present option 2. Its independent review
