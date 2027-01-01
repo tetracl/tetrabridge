@@ -74,6 +74,12 @@ has succeeded, the owner therefore also asks for these buffers with CubeCL's
 that writes the same range hides the failure, so ask before it. A consumer that
 writes one output in several launches checks between them (ADR-0002).
 Do not silently switch streams or synchronise by downloading data.
+An adapter may fix its own clone of the context's client to the stream of the
+context with CubeCL's `Client::set_stream`, so that work it submits from other
+threads is on that stream too. It takes the stream on the thread that made the
+context, outside any scoped override, and the client given to the context has no
+fixed stream of its own. Nothing checks these conditions. `sync` covers such work
+if its launch call returned before `sync` was called (ADR-0003).
 Bindings, pair validation and synchronisation refuse any thread other than the
 one that made the context (ADR-0001).
 
@@ -213,8 +219,12 @@ change and its executable check (ADR-0001).
 
 ## 8. Open questions
 
-- Can both consumers use CubeCL 0.11.4 unchanged after Tetraloma M26?
-  Test the shared dependency graph before choosing a common pin.
-- Which owner-side mechanism proves exclusion across shared Tetraloma
-  buffers and keeps allocations alive on asynchronous failure?
+- Does all of Tetraloma work with CubeCL 0.11.4, the version that its ADR-0109
+  chooses for M27? Its M27 tests this, and M3 tests the shared dependency graph
+  (ADR-0003).
+- Does the mechanism of Tetraloma's ADR-0109 exclude writes through other aliases
+  of a shared buffer, on Metal and CUDA, and do allocations stay alive when work
+  fails? It uses CubeCL's `Handle::can_mut`, one stream for all work, and the hold
+  of a queued launch on its buffers. Its M27 tests the first part. No test covers
+  the second yet (ADR-0003).
 - Should later versions add strided views or leave these to adapters?

@@ -1,6 +1,6 @@
 # ADR-0003: A fixed stream for adapters, and Tetraloma's answers for M3
 
-Status: Proposed
+Status: Accepted
 Date: 2027-01-01
 Decision issue: #49
 Raised by: Tetraloma's ADR-0109 (tetracl/tetraloma#468), the answer to ADR-0002
@@ -118,4 +118,7 @@ Option 2. It fits the adapter that Tetraloma has decided on, and changes no code
 
 ## Decision
 
-Open.
+> accept the ADR
+
+2027-01-01, said to the agent in a session. The agent had recommended option 2 and listed
+its three points. The independent review (#50) had not finished.
