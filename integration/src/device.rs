@@ -5,6 +5,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use cubecl::client::Client;
 use tetrabridge::Context;
 
+#[cfg(any(feature = "metal", feature = "cuda"))]
+use crate::counting::Counting;
 use crate::record;
 
 /// Let one test at a time use the GPU.
@@ -22,6 +24,24 @@ pub fn exclusive_gpu() -> MutexGuard<'static, ()> {
 #[must_use]
 pub fn gpu_context() -> Context {
     let ctx = Context::from_cubecl(gpu_client());
+    record::print_once(&ctx);
+    ctx
+}
+
+/// As [`gpu_context`], on a server that counts, see [`counted_during`](crate::counting::counted_during).
+///
+/// # Panics
+/// As [`gpu_context`].
+#[must_use]
+pub fn counting_gpu_context() -> Context {
+    let client = gpu_client();
+    #[cfg(feature = "cuda")]
+    type Server = Counting<cubecl::cuda::CudaRuntime>;
+    #[cfg(all(feature = "metal", not(feature = "cuda")))]
+    type Server = Counting<cubecl::metal::MetalRuntime>;
+    #[cfg(any(feature = "metal", feature = "cuda"))]
+    let client = Client::load::<Server>(client.service_id().device);
+    let ctx = Context::from_cubecl(client);
     record::print_once(&ctx);
     ctx
 }

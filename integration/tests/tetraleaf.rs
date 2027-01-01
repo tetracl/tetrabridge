@@ -18,16 +18,26 @@ fn views_of_another_length_launch_nothing() {
     let _gpu = exclusive_gpu();
     let ctx = gpu_context();
     let mut adapter = Adapter::attach(&ctx).unwrap();
-    for (prepared, input, output) in [(17, 20, 17), (17, 16, 17), (17, 17, 16), (0, 3, 0)] {
+    // The first view that does not fit is reported, the input before the output.
+    for (prepared, input, output, actual) in [
+        (17, 20, 17, 20),
+        (17, 16, 17, 16),
+        (17, 17, 16, 16),
+        (17, 17, 20, 20),
+        (17, 16, 20, 16),
+        (0, 3, 0, 3),
+    ] {
         adapter.prepare_reverse(prepared).unwrap();
         let src = Buffer::<f32>::guarded(&ctx, input, 32).unwrap();
         let mut dst = Buffer::<f32>::guarded(&ctx, output, 32).unwrap();
         let (before, bits) = (adapter.counters(), dst.read_bits().unwrap());
         // SAFETY: `Adapter::reverse` keeps to the rules of `lend`, see `round_trip`.
         let outcome = unsafe { lend(&src, &mut dst, |src, dst| adapter.reverse(src, dst)) };
-        assert!(
-            matches!(outcome, Err(Error::UnsupportedBinding(_))),
-            "{prepared} prepared, {input} to {output}: {outcome:?}"
+        let expected = prepared;
+        assert_eq!(
+            outcome,
+            Err(Error::WrongLength { expected, actual }),
+            "{prepared} prepared, {input} to {output}"
         );
         assert_eq!(adapter.counters(), before);
         assert_eq!(dst.read_bits().unwrap(), bits);

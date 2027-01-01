@@ -468,7 +468,9 @@ binding_methods!(BufferBindingMut);
 ///
 /// This checks one pair only. It says nothing about other views of the same allocation or
 /// about pending work: exclusive access for the writer stays an obligation of the owner, see
-/// [`BufferViewMut::from_handle`].
+/// [`BufferViewMut::from_handle`]. Nor does it compare the lengths, because a kernel may have an
+/// input and an output of different lengths. An adapter checks them and returns
+/// [`Error::WrongLength`].
 ///
 /// # Errors
 /// - [`Error::WrongContext`] if `src` or `dst` belongs to a context not compatible with `ctx`.

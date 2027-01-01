@@ -44,21 +44,19 @@ impl Adapter {
     /// Nothing is launched then.
     /// - The error of Tetrabridge if it refuses the views, such as [`Error::WrongContext`] for a
     ///   view of another context.
-    /// - [`Error::UnsupportedBinding`] if a view does not have the length that was prepared, or if
-    ///   the device does not support `T`.
+    /// - [`Error::WrongLength`] if a view does not have the length that was prepared.
+    /// - [`Error::UnsupportedBinding`] if the device does not support `T`.
     /// - [`Error::Overflow`] for a range that ends beyond Tetraleaf's [`MAX_ELEMENTS`].
     pub fn reverse<T: Scalar + DeviceElement>(
         &mut self,
         src: BufferView<'_, T>,
         dst: BufferViewMut<'_, T>,
     ) -> Result<(), Error> {
-        let prepared = self.indices.len();
-        if src.len() != prepared || dst.len() != prepared {
-            return Err(Error::UnsupportedBinding(format!(
-                "views of {} and {} elements for a reversal of {prepared}",
-                src.len(),
-                dst.len()
-            )));
+        let expected = self.indices.len();
+        for actual in [src.len(), dst.len()] {
+            if actual != expected {
+                return Err(Error::WrongLength { expected, actual });
+            }
         }
         gather_columns_borrowed(&mut self.device, 1, src, self.indices.as_slice(), dst)
             .map_err(error)
