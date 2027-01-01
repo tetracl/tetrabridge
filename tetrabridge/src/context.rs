@@ -8,6 +8,7 @@ use std::thread::{self, ThreadId};
 
 use cubecl::client::Client;
 use cubecl::future::reader::read_sync;
+use cubecl_environment::stream::StreamId;
 
 use crate::Error;
 
@@ -34,18 +35,35 @@ impl AllocationId {
 /// Clones share one identity. Two contexts made by separate calls of
 /// [`from_cubecl`](Self::from_cubecl) are never compatible, not even on the same device.
 ///
-/// A context belongs to the thread that made it: that thread submits all work, on one CubeCL
-/// stream. By default CubeCL gives each thread its own stream, and [`sync`](Self::sync) covers
-/// the stream it is called on only. `sync`, [`validate_pair`](crate::validate_pair) and the
-/// methods that make a binding of a view therefore refuse other threads, and a binding cannot be
-/// moved to one. The launch itself is not checked: a handle taken from a binding can be moved, and
-/// [`client`](Self::client) submits from any thread. `sync` then reports success without covering
-/// that work.
+/// A context belongs to the thread that made it, and to the CubeCL stream that was current there.
+/// By default CubeCL gives each thread its own stream, and [`sync`](Self::sync) covers one stream
+/// only. `sync`, [`validate_pair`](crate::validate_pair) and the methods that make a binding of a
+/// view therefore refuse other threads with [`Error::WrongThread`], and a binding cannot be moved
+/// to one. They refuse another current stream with [`Error::WrongStream`]. The stream changes on
+/// the same thread inside a scoped override such as CubeCL's `Stream::enter`, and between tasks
+/// under the `per-task` stream policy.
 ///
-/// The stream is not checked either. All of these calls succeed, and `sync` covers the wrong
-/// stream, if the stream changes on the same thread:
-/// through a scoped override such as CubeCL's `Stream::enter`, through `Client::set_stream`, or
-/// between tasks under the `per-task` stream policy. Do not use these with a context.
+/// # What is not checked
+///
+/// The launch itself. A handle taken from a binding can be moved, and [`client`](Self::client)
+/// submits from any thread and inside an override. That work is on another stream, and a later
+/// `sync` reports success without covering it.
+///
+/// # Work from other threads
+///
+/// An adapter that submits from other threads does so through its own clone of the client, which it
+/// fixes to the stream of the context with `Client::set_stream`:
+///
+/// - It takes the stream from a handle that [`client`](Self::client) made (`Handle::stream`), on the
+///   thread of the context, right after a successful `sync`. This is right also if the client was
+///   given to the context with a fixed stream, which `sync` then covers.
+/// - `sync` covers a launch through this clone if the launch call returned before `sync` was called.
+/// - `Client::memory_persistent_allocation` and `Client::memory_dedicated_allocation` ignore the
+///   fixed stream and use the one of the calling thread.
+///
+/// Do not use `Client::set_stream` with a context in any other way. Nothing finds a clone that is
+/// not fixed, or is fixed to another stream: `sync` succeeds and misses its work, and a read after
+/// it can return the old data of a buffer that this work still writes.
 #[derive(Clone)]
 pub struct Context {
     client: Client,
@@ -56,7 +74,9 @@ pub struct Context {
 struct Shared {
     /// Process-unique identity.
     token: u64,
-    submitter: ThreadId,
+    /// The thread and the stream that were current when the context was made.
+    thread: ThreadId,
+    stream: StreamId,
     /// Why a completion failed. Set once and never cleared.
     failure: OnceLock<String>,
 }
@@ -73,7 +93,9 @@ impl fmt::Debug for Context {
 impl Context {
     /// Wrap a CubeCL client in a new context with a fresh identity token.
     ///
-    /// Call this on the thread that will submit the work.
+    /// Call this on the thread that will make the bindings and wait for the work, and outside any
+    /// scoped stream override: the context belongs to the thread and the stream that are current
+    /// now.
     #[must_use]
     pub fn from_cubecl(client: Client) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -81,7 +103,8 @@ impl Context {
             client,
             shared: Arc::new(Shared {
                 token: NEXT.fetch_add(1, Ordering::Relaxed),
-                submitter: thread::current().id(),
+                thread: thread::current().id(),
+                stream: StreamId::current(),
                 failure: OnceLock::new(),
             }),
         }
@@ -117,6 +140,8 @@ impl Context {
     ///   fault in a kernel CUDA refuses the device until the process ends.
     /// - [`Error::WrongThread`] if the call came from a thread other than the one that made the
     ///   context. Nothing was waited for, and the context stays usable.
+    /// - [`Error::WrongStream`] if another stream is current than when the context was made. Nothing
+    ///   was waited for, and the context stays usable.
     pub fn sync(&self) -> Result<(), Error> {
         self.ensure_usable_here()?;
         // CubeCL raises a panic of its device thread again here. The completion failed then too.
@@ -130,11 +155,14 @@ impl Context {
         self.ensure_not_failed()
     }
 
-    /// Check that no completion has failed and that this thread may submit work.
+    /// Check that no completion has failed and that this is the thread and the stream of the context.
     pub(crate) fn ensure_usable_here(&self) -> Result<(), Error> {
         self.ensure_not_failed()?;
-        if thread::current().id() != self.shared.submitter {
+        if thread::current().id() != self.shared.thread {
             return Err(Error::WrongThread);
+        }
+        if StreamId::current() != self.shared.stream {
+            return Err(Error::WrongStream);
         }
         Ok(())
     }

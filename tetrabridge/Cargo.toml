@@ -9,9 +9,10 @@ repository.workspace = true
 
 [dependencies]
 cubecl.workspace = true
+# The type of a stream, which `cubecl` does not export.
+cubecl-environment.workspace = true
 
 [dev-dependencies]
 cubecl-common.workspace = true
-cubecl-environment.workspace = true
 cubecl-runtime.workspace = true
 trybuild.workspace = true

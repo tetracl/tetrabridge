@@ -4,6 +4,7 @@ mod common;
 
 use common::{SyncOutcome, stub_client, stub_client_with_control};
 use cubecl::server::Handle;
+use cubecl_environment::stream::StreamId;
 use tetrabridge::{AllocationId, BufferView, BufferViewMut, Context, Error, Scalar};
 
 fn context() -> Context {
@@ -280,6 +281,22 @@ fn bindings_from_another_thread_are_refused_and_do_not_poison() {
             assert_eq!(read.binding().unwrap_err(), Error::WrongThread);
             assert_eq!(write.binding_mut().unwrap_err(), Error::WrongThread);
         });
+    });
+    assert!(read.binding().is_ok());
+    assert!(write.binding_mut().is_ok());
+    assert_eq!(ctx.sync(), Ok(()));
+}
+
+#[test]
+fn bindings_on_another_stream_are_refused_and_do_not_poison() {
+    let ctx = context();
+    let handle = ctx.client().empty(64);
+    let mut dst = ctx.client().empty(64);
+    let read = view::<f32>(&ctx, &handle, 16, 16).unwrap();
+    let mut write = view_mut::<f32>(&ctx, &mut dst, 16, 16).unwrap();
+    StreamId::allocate().executes(|| {
+        assert_eq!(read.binding().unwrap_err(), Error::WrongStream);
+        assert_eq!(write.binding_mut().unwrap_err(), Error::WrongStream);
     });
     assert!(read.binding().is_ok());
     assert!(write.binding_mut().is_ok());

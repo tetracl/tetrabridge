@@ -1,6 +1,7 @@
+use cubecl::client::Client;
 use cubecl::prelude::*;
 use cubecl::server::Handle;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Barrier, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tetrabridge::{AllocationId, BufferView, BufferViewMut, Context, Error, Scalar, validate_pair};
 
@@ -10,7 +11,7 @@ fn exclusive_gpu() -> MutexGuard<'static, ()> {
     GPU.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn gpu_client() -> cubecl::client::Client {
+fn gpu_client() -> Client {
     #[cfg(feature = "cuda")]
     {
         cubecl::Device::cuda(0)
@@ -278,6 +279,40 @@ fn spin(out: &mut [u32], rounds: u32) {
     out[ABSOLUTE_POS] = x;
 }
 
+/// Launch [`spin`] through `client` on a buffer of 64 elements.
+fn launch_spin(client: &Client, handle: &Handle, rounds: u32) {
+    // SAFETY: the handle is live and has 64 elements, one for each unit of the kernel.
+    let out = unsafe { BufferArg::from_raw_parts(handle.clone(), 64) };
+    let count = CubeCount::Static(1, 1, 1);
+    spin::launch(client, count, CubeDim::new_1d(64), out, rounds);
+}
+
+/// The time of a read of `handle`, which waits for the kernels that write it.
+fn time_of_read(ctx: &Context, handle: &Handle) -> Duration {
+    let start = Instant::now();
+    read_bits(ctx, handle);
+    start.elapsed()
+}
+
+/// Rounds for which [`spin`] runs at least 200 ms, and the time of a read that waits for it.
+fn long_kernel(ctx: &Context, handle: &Handle) -> (u32, Duration) {
+    // The first launch also compiles the kernel.
+    launch_spin(ctx.client(), handle, 1);
+    time_of_read(ctx, handle);
+    let long = Duration::from_millis(200);
+    (20..31)
+        .map(|power| {
+            // The shorter of two times, because a delay from outside makes a time longer.
+            let times = [(); 2].map(|()| {
+                launch_spin(ctx.client(), handle, 1 << power);
+                time_of_read(ctx, handle)
+            });
+            (1 << power, times[0].min(times[1]))
+        })
+        .find(|(_, time)| *time >= long)
+        .expect("a kernel that runs long enough")
+}
+
 /// The time of `Context::sync` and of a read after it, against a read that has to wait itself.
 #[test]
 #[cfg_attr(
@@ -288,41 +323,73 @@ fn sync_waits_for_the_kernel() {
     let _gpu = exclusive_gpu();
     let ctx = Context::from_cubecl(gpu_client());
     let handle = ctx.client().create_from_slice(u32::as_bytes(&[1; 64]));
-    let launch = |rounds| {
-        // SAFETY: the handle is live and has 64 elements, one for each unit of the kernel.
-        let out = unsafe { BufferArg::from_raw_parts(handle.clone(), 64) };
-        let count = CubeCount::Static(1, 1, 1);
-        spin::launch(ctx.client(), count, CubeDim::new_1d(64), out, rounds);
-    };
-    let read = || {
-        let start = Instant::now();
-        read_bits(&ctx, &handle);
-        start.elapsed()
-    };
-    // The first launch also compiles the kernel.
-    launch(1);
-    read();
-    let long = Duration::from_millis(200);
-    let (rounds, waiting_read) = (20..31)
-        .map(|power| {
-            // The shorter of two times, because a delay from outside makes a time longer.
-            let times = [(); 2].map(|()| {
-                launch(1 << power);
-                read()
-            });
-            (1 << power, times[0].min(times[1]))
-        })
-        .find(|(_, time)| *time >= long)
-        .expect("a kernel that runs long enough");
+    let (rounds, waiting_read) = long_kernel(&ctx, &handle);
 
-    launch(rounds);
+    launch_spin(ctx.client(), &handle, rounds);
     let start = Instant::now();
     ctx.sync().unwrap();
     let sync = start.elapsed();
-    let read = read();
+    let read = time_of_read(&ctx, &handle);
     assert!(
         sync >= waiting_read / 2 && read <= waiting_read / 4,
         "sync took {sync:?} and the read after it {read:?}, a read without sync {waiting_read:?}"
+    );
+}
+
+/// Launch a kernel through `client` on another thread. Return the time of `Context::sync`, and then
+/// the time for which `client` itself still has to wait on that thread.
+fn sync_after_launch_elsewhere(ctx: &Context, client: &Client, rounds: u32) -> [Duration; 2] {
+    let handle = ctx.client().create_from_slice(u32::as_bytes(&[1; 64]));
+    ctx.sync().unwrap();
+    let (launched, measured) = (Barrier::new(2), Barrier::new(2));
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            launch_spin(client, &handle, rounds);
+            launched.wait();
+            // The thread runs on, so nothing is submitted only because it ends.
+            measured.wait();
+            let start = Instant::now();
+            cubecl::future::reader::read_sync(client.sync()).unwrap();
+            start.elapsed()
+        });
+        launched.wait();
+        let start = Instant::now();
+        let result = ctx.sync();
+        let sync = start.elapsed();
+        measured.wait();
+        result.unwrap();
+        [sync, worker.join().unwrap()]
+    })
+}
+
+/// `Context::sync` waits for a kernel of another thread, if the client of that thread keeps to the
+/// stream of the context. Without that it succeeds while the kernel still runs.
+#[test]
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "needs a GPU: enable the feature metal or cuda"
+)]
+fn sync_waits_for_another_thread_on_the_stream_of_the_context() {
+    let _gpu = exclusive_gpu();
+    let ctx = Context::from_cubecl(gpu_client());
+    let handle = ctx.client().create_from_slice(u32::as_bytes(&[1; 64]));
+    let (rounds, kernel) = long_kernel(&ctx, &handle);
+
+    ctx.sync().unwrap();
+    let plain = ctx.client().clone();
+    let mut fixed = plain.clone();
+    // SAFETY: the stream is the one of the context, of which this client is a clone. The test
+    // launches one kernel at a time, and waits for it.
+    unsafe { fixed.set_stream(handle.stream) };
+    let [sync, rest] = sync_after_launch_elsewhere(&ctx, &fixed, rounds);
+    assert!(
+        sync >= kernel / 2 && rest <= kernel / 4,
+        "fixed: sync took {sync:?}, and {rest:?} were left of a kernel of {kernel:?}"
+    );
+    let [sync, rest] = sync_after_launch_elsewhere(&ctx, &plain, rounds);
+    assert!(
+        sync <= kernel / 4 && rest >= kernel / 2,
+        "not fixed: sync took {sync:?}, and {rest:?} were left of a kernel of {kernel:?}"
     );
 }
 

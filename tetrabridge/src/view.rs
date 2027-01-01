@@ -95,7 +95,7 @@ impl<'a> Span<'a> {
                 < (self.offset + self.len).min(other.offset + other.len)
     }
 
-    /// The range to bind for this span, if a launch is possible on this thread.
+    /// The range to bind for this span, if a launch is possible on this thread and stream.
     fn root_range(&self) -> Result<RootRange<'a>, Error> {
         self.context.ensure_usable_here()?;
         let binding_len = (self.offset + self.len).max(1);
@@ -214,6 +214,7 @@ impl<'a, T: Scalar> BufferView<'a, T> {
     /// # Errors
     /// - [`Error::RuntimeFailure`] if a completion on the context has failed.
     /// - [`Error::WrongThread`] on a thread other than the one that made the context.
+    /// - [`Error::WrongStream`] if another stream is current than when the context was made.
     /// - [`Error::UnsupportedBinding`] if the view is empty and its allocation has no element.
     pub fn binding(&self) -> Result<BufferBinding<'_, T>, Error> {
         self.span.root_range().map(BufferBinding::from_root)
@@ -476,6 +477,7 @@ binding_methods!(BufferBindingMut);
 /// - [`Error::WrongContext`] if `src` or `dst` belongs to a context not compatible with `ctx`.
 /// - [`Error::RuntimeFailure`] if a completion on the context has failed.
 /// - [`Error::WrongThread`] on a thread other than the one that made the context.
+/// - [`Error::WrongStream`] if another stream is current than when the context was made.
 /// - [`Error::ConflictingAccess`] if the ranges overlap in one allocation.
 pub fn validate_pair<T: Scalar>(
     ctx: &Context,
