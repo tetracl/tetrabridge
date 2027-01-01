@@ -31,8 +31,10 @@ No implicit precision conversions. Test f32 and u32 on Metal and CUDA, plus
 f64 on CUDA where supported. The transfer oracle compares bits, with zero
 tolerance. Error paths return Result before launching or altering a destination.
 Use distinct errors for wrong context, wrong thread, bounds, overflow,
-conflicting access, unsupported binding and runtime failure. A range that ends
-before it starts is an overflow (ADR-0001).
+conflicting access, unsupported binding, wrong length (ADR-0002) and runtime
+failure. A range that ends before it starts is an overflow (ADR-0001). An adapter
+checks that the lengths of its input and output fit the operation before it calls
+the consumer (ADR-0002).
 
 ## 4. Context and identity
 
@@ -65,7 +67,13 @@ Use one submitting thread and one ordered CubeCL stream for the first
 exchange. Context equality alone gives no execution ordering. Wait for
 completion before returning control to code that can reuse a borrowed
 range. A failed completion must prevent reuse until the owner can establish
-safety. Do not silently switch streams or synchronise by downloading data.
+safety. Completion does not show that every kernel ran: `sync` succeeds after a
+kernel failed to launch. After a launch that writes its buffers, and once `sync`
+has succeeded, the owner therefore also asks for these buffers with CubeCL's
+`Client::sync_buffers`. If this fails, their contents are invalid. A later launch
+that writes the same range hides the failure, so ask before it. A consumer that
+writes one output in several launches checks between them (ADR-0002).
+Do not silently switch streams or synchronise by downloading data.
 Bindings, pair validation and synchronisation refuse any thread other than the
 one that made the context (ADR-0001).
 
@@ -181,10 +189,17 @@ The final expected value at i is 2 * (n - i). Check n = 0, 1, 15, 16, 17,
 Prepare indices and scratch before measurement.
 
 Count uploads and downloads from all participants between production and
-final verification. Check that the bound roots equal the supplied roots and
-that no allocation or copy is made by the adapter. Exclude fixture setup
-and the final verification download. Test invalid contexts, overflow and
-overlap with zero launches. A missing GPU is an unrun gate, never a pass.
+final verification. Count the reads and writes in a server that wraps CubeCL's
+own and through which all participants submit. Take the counts after
+`Context::sync`, because uploads are queued. Show in the same test that a read
+and a write are counted. Arguments of a launch are not uploads, but their size
+must not grow with the length. A launch with a dynamic cube count fails the test
+(ADR-0002).
+
+Check that the bound roots equal the supplied roots and that no allocation or
+copy is made by the adapter. Exclude fixture setup and the final verification
+download. Test invalid contexts, overflow, overlap and wrong lengths (ADR-0002)
+with zero launches. A missing GPU is an unrun gate, never a pass.
 
 ### Out of scope
 
@@ -202,6 +217,4 @@ change and its executable check (ADR-0001).
   Test the shared dependency graph before choosing a common pin.
 - Which owner-side mechanism proves exclusion across shared Tetraloma
   buffers and keeps allocations alive on asynchronous failure?
-- Which CubeCL instrumentation observes transfers outside Tetraleaf's
-  counters? Agree on evidence before accepting the residency test.
 - Should later versions add strided views or leave these to adapters?
