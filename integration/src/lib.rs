@@ -3,12 +3,14 @@
 //!
 //! - [`producer`]: allocations with guards, and the kernels that fill, double and read them.
 //! - [`allocations`]: what CubeCL allocates while a task runs.
-//! - [`tetraleaf`]: the consumer. A stub until M2.T1.
+//! - [`tetraleaf`]: the consumer.
 //! - [`device`]: the GPU that the tests use.
+//! - [`record`]: what a run was made with.
 
 pub mod allocations;
 pub mod device;
 pub mod producer;
+pub mod record;
 pub mod tetraleaf;
 
 use tetrabridge::{BufferView, BufferViewMut, Context, Error};

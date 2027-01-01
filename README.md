@@ -25,7 +25,9 @@ Tetraloma M26.
 
 Keep consumer changes in their own repositories. Integration fixtures
 use explicit checkout revisions in a separate test application so the
-published library never depends on either consumer.
+published library never depends on either consumer. The first one is
+`integration/`: a standalone producer exchanges buffers with Tetraleaf's
+column gather, on Metal and on CUDA.
 
 ## License
 
