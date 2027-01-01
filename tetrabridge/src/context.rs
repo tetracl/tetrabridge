@@ -103,7 +103,9 @@ impl Context {
     ///
     /// Downloads no data. Success means that the work is finished and the device reported no
     /// fault. CubeCL does not report a kernel that failed to launch here, but on the buffers
-    /// the kernel never wrote: see `Client::check`.
+    /// the kernel never wrote. After a successful `sync`, their owner asks for them with
+    /// `Client::sync_buffers`, before anything else writes the same range: a later write hides the
+    /// failure.
     ///
     /// # Errors
     ///

@@ -28,6 +28,17 @@ pub enum Error {
     ConflictingAccess,
     /// The supplied CubeCL handle or binding cannot be represented safely.
     UnsupportedBinding(String),
+    /// The length of a view does not fit the operation.
+    ///
+    /// An adapter reports the first view that does not fit, the input before the output. If the
+    /// operation has no length of its own, the input sets it. This crate does not check lengths
+    /// itself, because a kernel may have an input and an output of different lengths.
+    WrongLength {
+        /// Number of elements that the operation needs.
+        expected: usize,
+        /// Number of elements in the view.
+        actual: usize,
+    },
     /// The underlying CubeCL runtime failed or is in a failed-completion state.
     RuntimeFailure(String),
 }
@@ -50,6 +61,10 @@ impl fmt::Display for Error {
                 f.write_str("overlapping accesses to one allocation with at least one writer")
             }
             Self::UnsupportedBinding(reason) => write!(f, "unsupported binding: {reason}"),
+            Self::WrongLength { expected, actual } => write!(
+                f,
+                "view of {actual} elements for an operation that needs {expected}"
+            ),
             Self::RuntimeFailure(reason) => write!(f, "CubeCL runtime failure: {reason}"),
         }
     }
@@ -61,7 +76,7 @@ impl std::error::Error for Error {}
 mod tests {
     use super::*;
 
-    fn one_of_each() -> [Error; 7] {
+    fn one_of_each() -> [Error; 8] {
         [
             Error::WrongContext,
             Error::WrongThread,
@@ -73,6 +88,10 @@ mod tests {
             Error::Overflow,
             Error::ConflictingAccess,
             Error::UnsupportedBinding("host buffer".into()),
+            Error::WrongLength {
+                expected: 17,
+                actual: 20,
+            },
             Error::RuntimeFailure("device lost".into()),
         ]
     }
@@ -91,12 +110,16 @@ mod tests {
 
     #[test]
     fn messages_carry_the_details() {
-        let [_, _, bounds, _, _, binding, runtime] = one_of_each();
+        let [_, _, bounds, _, _, binding, length, runtime] = one_of_each();
         assert_eq!(
             bounds.to_string(),
             "range of 99 elements at offset 3 exceeds the limit at element 101"
         );
         assert!(binding.to_string().ends_with(": host buffer"));
+        assert_eq!(
+            length.to_string(),
+            "view of 20 elements for an operation that needs 17"
+        );
         assert!(runtime.to_string().ends_with(": device lost"));
     }
 

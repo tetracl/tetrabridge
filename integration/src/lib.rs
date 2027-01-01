@@ -3,11 +3,13 @@
 //!
 //! - [`producer`]: allocations with guards, and the kernels that fill, double and read them.
 //! - [`allocations`]: what CubeCL allocates while a task runs.
+//! - [`counting`]: the transfers and launches of all participants.
 //! - [`tetraleaf`]: the consumer.
 //! - [`device`]: the GPU that the tests use.
 //! - [`record`]: what a run was made with.
 
 pub mod allocations;
+pub mod counting;
 pub mod device;
 pub mod producer;
 pub mod record;

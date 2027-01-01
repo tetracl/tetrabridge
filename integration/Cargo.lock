@@ -3721,6 +3721,9 @@ name = "tetrabridge-integration"
 version = "0.1.0"
 dependencies = [
  "cubecl",
+ "cubecl-common",
+ "cubecl-environment",
+ "cubecl-runtime",
  "tetrabridge",
  "tetraleaf-kernels",
 ]
