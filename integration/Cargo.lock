@@ -707,6 +707,7 @@ dependencies = [
  "cubecl-ir",
  "cubecl-metal",
  "cubecl-runtime",
+ "cubecl-std",
  "cubecl-wgpu",
  "half",
 ]
@@ -1193,6 +1194,44 @@ dependencies = [
  "derive-new",
  "serde",
  "smallvec",
+]
+
+[[package]]
+name = "cubek-matmul"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "11362e390ac15e89a9dad87645a0869e0fa73998c26fc62dfffbca62893b0f28"
+dependencies = [
+ "bytemuck",
+ "cubecl",
+ "cubecl-common",
+ "cubek-std",
+ "half",
+ "serde",
+]
+
+[[package]]
+name = "cubek-std"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d19b0a7e8fda354c87d5e9ec8a5bca336f2538945108a27889457fd2cc925c8"
+dependencies = [
+ "cubecl",
+ "cubecl-common",
+ "cubek-tile",
+]
+
+[[package]]
+name = "cubek-tile"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "362b7476a916cd7ee09f46eb1e9cd6258530c8b9a77fec480302ba3be10ceff5"
+dependencies = [
+ "bytemuck",
+ "cubecl",
+ "cubecl-common",
+ "half",
+ "serde",
 ]
 
 [[package]]
@@ -3683,6 +3722,29 @@ version = "0.1.0"
 dependencies = [
  "cubecl",
  "tetrabridge",
+ "tetraleaf-kernels",
+]
+
+[[package]]
+name = "tetraleaf-kernels"
+version = "0.1.0-dev"
+source = "git+https://github.com/tetracl/tetraleaf?rev=9dde4836986d6a8259cbb230c50821ebbeba041f#9dde4836986d6a8259cbb230c50821ebbeba041f"
+dependencies = [
+ "cubecl",
+ "cubek-matmul",
+ "cubek-std",
+ "tetrabridge",
+ "tetraleaf-math",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tetraleaf-math"
+version = "0.1.0-dev"
+source = "git+https://github.com/tetracl/tetraleaf?rev=9dde4836986d6a8259cbb230c50821ebbeba041f#9dde4836986d6a8259cbb230c50821ebbeba041f"
+dependencies = [
+ "num-complex",
+ "num-traits",
 ]
 
 [[package]]

@@ -6,10 +6,17 @@ use tetrabridge::{Context, Error};
 use tetrabridge_integration::allocations::{Allocated, allocated_during};
 use tetrabridge_integration::device::{exclusive_gpu, gpu_client};
 use tetrabridge_integration::producer::{Buffer, Element, GUARD, lend};
-use tetrabridge_integration::round_trip;
-use tetrabridge_integration::tetraleaf::Adapter;
+use tetrabridge_integration::tetraleaf::{Adapter, DeviceElement};
+use tetrabridge_integration::{record, round_trip};
 
 const LENGTHS: [usize; 6] = [0, 1, 15, 16, 17, 101];
+
+/// A new context on the GPU. The first one also prints what the run was made with.
+fn gpu_context() -> Context {
+    let ctx = Context::from_cubecl(gpu_client());
+    record::print_once(&ctx);
+    ctx
+}
 
 /// Run `$check::<T>()` for each test type of the device.
 macro_rules! for_each_type {
@@ -22,10 +29,10 @@ macro_rules! for_each_type {
 }
 
 #[test]
-#[ignore = "pending M2.T1"]
 fn m2_single_cubecl_runtime() {
+    // Not offline: the crates of other targets may still have to be downloaded.
     let tree = Command::new(env!("CARGO"))
-        .args(["tree", "--frozen", "--all-features", "--target", "all"])
+        .args(["tree", "--locked", "--all-features", "--target", "all"])
         .args(["--prefix", "none", "--format", "{p}", "--manifest-path"])
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
         .output()
@@ -54,34 +61,41 @@ fn m2_single_cubecl_runtime() {
 }
 
 #[test]
-#[ignore = "pending M2.T1"]
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "needs a GPU: enable the feature metal or cuda"
+)]
 fn m2_round_trip() {
     let _gpu = exclusive_gpu();
-    let ctx = Context::from_cubecl(gpu_client());
+    let ctx = gpu_context();
     for n in LENGTHS {
         round_trip(&ctx, n).unwrap();
     }
 }
 
 #[test]
-#[ignore = "pending M2.T1"]
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "needs a GPU: enable the feature metal or cuda"
+)]
 fn m2_guards_preserved() {
-    fn check<T: Element>() {
+    fn check<T: Element + DeviceElement>() {
         let (offset, n) = (3, 17);
-        let ctx = Context::from_cubecl(gpu_client());
+        let ctx = gpu_context();
         let mut adapter = Adapter::attach(&ctx).unwrap();
         adapter.prepare_reverse(n).unwrap();
         for capacity in [offset + n + 1, 32] {
-            let mut src = Buffer::<T>::guarded(&ctx, n, n).unwrap();
+            let range = offset..offset + n;
+            let mut src = Buffer::<T>::guarded(&ctx, capacity, capacity).unwrap();
             let mut dst = Buffer::<T>::guarded(&ctx, capacity, capacity).unwrap();
-            src.write_sequence(0..n).unwrap();
+            src.write_sequence(range.clone()).unwrap();
             lend(&src, &mut dst, |src, mut dst| {
-                adapter.reverse(src, dst.slice_mut(offset..offset + n)?)
+                adapter.reverse(src.slice(range.clone())?, dst.slice_mut(range.clone())?)
             })
             .unwrap();
 
             let mut expected = vec![T::from_int(GUARD); capacity];
-            for (i, value) in expected[offset..offset + n].iter_mut().enumerate() {
+            for (i, value) in expected[range].iter_mut().enumerate() {
                 *value = T::from_int((n - i) as i64);
             }
             assert_eq!(dst.read_bits().unwrap(), T::as_bytes(&expected));
@@ -92,14 +106,14 @@ fn m2_guards_preserved() {
 }
 
 #[test]
-#[ignore = "pending M2.T1"]
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "needs a GPU: enable the feature metal or cuda"
+)]
 fn m2_foreign_context_launches_nothing() {
-    fn check<T: Element>() {
+    fn check<T: Element + DeviceElement>() {
         let n = 17;
-        let (own, foreign) = (
-            Context::from_cubecl(gpu_client()),
-            Context::from_cubecl(gpu_client()),
-        );
+        let (own, foreign) = (gpu_context(), gpu_context());
         let mut adapter = Adapter::attach(&own).unwrap();
         adapter.prepare_reverse(n).unwrap();
         for (src_ctx, dst_ctx) in [(&foreign, &own), (&own, &foreign), (&foreign, &foreign)] {
@@ -118,10 +132,13 @@ fn m2_foreign_context_launches_nothing() {
 }
 
 #[test]
-#[ignore = "pending M2.T1"]
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "needs a GPU: enable the feature metal or cuda"
+)]
 fn m2_no_replacement_buffers() {
-    fn check<T: Element>() {
-        let ctx = Context::from_cubecl(gpu_client());
+    fn check<T: Element + DeviceElement>() {
+        let ctx = gpu_context();
         let mut adapter = Adapter::attach(&ctx).unwrap();
         // Exactly zero, because Tetraleaf's gather takes slices and scalars only, and CubeCL needs no
         // buffer of its own for these, see `allocated_during`.

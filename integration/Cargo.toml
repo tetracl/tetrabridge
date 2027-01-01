@@ -20,4 +20,11 @@ cuda = ["cubecl/cuda"]
 
 [dependencies]
 cubecl = { version = "=0.11.4", default-features = false, features = ["std"] }
+# By full revision, never a branch. CubeCL's backend comes from the features above.
+tetraleaf-kernels = { git = "https://github.com/tetracl/tetraleaf", rev = "9dde4836986d6a8259cbb230c50821ebbeba041f", default-features = false, features = ["tetrabridge"] }
+tetrabridge = { path = "../tetrabridge" }
+
+# Tetraleaf pins `tetrabridge` by git revision. Without the patch there would be two crates of that
+# name, and a view of one is no view of the other.
+[patch."https://github.com/tetracl/tetrabridge"]
 tetrabridge = { path = "../tetrabridge" }
