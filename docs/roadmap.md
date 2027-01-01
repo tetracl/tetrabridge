@@ -54,9 +54,9 @@ Acceptance:
 - Two Tetraloma aliases exported separately report the same allocation ID.
 - A Tetraloma native CPU buffer returns an unsupported-binding error before any GPU launch.
 - The Tetraloma producer round trip returns exactly 2 * (n - i) at lengths 0, 1, 15, 16, 17 and 101 for every test type in section 3.
-- The measured exchange records zero host uploads and zero host downloads across all participants.
+- In the measured exchange every step of every participant returns while earlier work on the stream is still running, and a consumer that stages through the host fails the same test (ADR-0002).
 - Both GPU bindings refer to the supplied allocation roots for the offset-3, length-17 fixture.
 
 Out of scope: Changes to M26 benchmarks, mesh field packing, distributed execution and the C ABI.
 
-Runs: Local Mac Metal and CUDA with both adapters, after Tetraloma M26 and its proposed M27 adapter.
+Runs: Local Mac Metal and CUDA with both adapters, after the adapter of Tetraloma's M27 is merged there. The run of this milestone is the evidence for the last criterion of M27 (ADR-0002).

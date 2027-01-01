@@ -1,6 +1,6 @@
 # ADR-0002: Evidence for transfers, error for lengths and failed launches before M3
 
-Status: Proposed
+Status: Accepted
 Date: 2027-01-01
 Decision issue: #44
 Raised by: M2 gate findings G6, G12 and G13 (`docs/reviews/M2.md`, #41)
@@ -121,4 +121,7 @@ second question). That belongs to its M27.
 
 ## Decision
 
-Open.
+> accept adr 2
+
+2027-01-01, said to the agent in a session. The agent had recommended option 2 and
+described it in the same session. The independent review of #46 was still running.
