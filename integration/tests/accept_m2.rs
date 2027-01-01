@@ -123,7 +123,8 @@ fn m2_no_replacement_buffers() {
     fn check<T: Element>() {
         let ctx = Context::from_cubecl(gpu_client());
         let mut adapter = Adapter::attach(&ctx).unwrap();
-        // The last length makes a copy far larger than any buffer CubeCL could need itself.
+        // Exactly zero, because Tetraleaf's gather takes slices and scalars only, and CubeCL needs no
+        // buffer of its own for these, see `allocated_during`.
         for n in LENGTHS.into_iter().chain([1 << 16]) {
             adapter.prepare_reverse(n).unwrap();
             let mut src = Buffer::<T>::guarded(&ctx, n, n.max(1)).unwrap();

@@ -21,7 +21,7 @@ impl<T: Scalar + Numeric + CubeElement> Element for T {}
 
 /// An allocation of the producer: `len` elements that it lends, then padding up to `capacity`.
 ///
-/// No other handle of the allocation leaves this type, except inside a view while [`lend`] runs.
+/// No handle of the allocation leaves this type, except inside a view while [`lend`] runs.
 /// Each method that launches a kernel waits for it, so no work is pending between two calls.
 pub struct Buffer<T: Element> {
     ctx: Context,
@@ -101,8 +101,9 @@ impl<T: Element> Buffer<T> {
 
     fn view_mut(&mut self) -> Result<BufferViewMut<'_, T>, Error> {
         let (len, capacity) = (self.len, self.capacity);
-        // SAFETY: as in `view`. `&mut self` excludes every other access through this type, no work
-        // is pending, and no alias of the handle exists outside it.
+        // SAFETY: as in `view`. `&mut self` excludes every other access through this type, and no
+        // work is pending. No alias of the handle exists outside it, because a consumer keeps to the
+        // rules that `lend` states.
         unsafe { BufferViewMut::from_handle(&self.ctx, &mut self.handle, self.id, len, capacity) }
     }
 
@@ -133,7 +134,11 @@ impl<T: Element> Buffer<T> {
 /// Lend all of `src` for reading and all of `dst` for writing to `consumer`, and wait for its work.
 ///
 /// The consumer need not wait itself. The wait also happens if it returns an error, because it may
-/// have launched something before.
+/// have launched something before. It does not happen if the consumer panics.
+///
+/// The consumer must keep to the rules of `tetrabridge::BufferBinding`: it launches on this thread
+/// and does not store a handle it takes from a binding. `lend` cannot check that, and the accesses
+/// of a handle that is kept are not waited for.
 ///
 /// # Errors
 /// The error of the consumer, else [`Error::RuntimeFailure`] if its work failed, or a kernel that

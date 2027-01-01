@@ -122,6 +122,15 @@ fn on_a_fresh_stream(check: impl FnOnce(&Context) + Send) {
     });
 }
 
+/// Check that `outcome` is the runtime failure that says `why`, and not another one.
+#[track_caller]
+fn assert_fails_with<R: std::fmt::Debug>(outcome: Result<R, Error>, why: &str) {
+    assert!(
+        matches!(&outcome, Err(Error::RuntimeFailure(message)) if message.contains(why)),
+        "{outcome:?} instead of: {why}"
+    );
+}
+
 fn bits_of<T: Element>(values: &[i64]) -> Vec<u8> {
     let values: Vec<T> = values.iter().map(|&v| T::from_int(v)).collect();
     T::as_bytes(&values).to_vec()
@@ -179,14 +188,14 @@ fn round_trip_finds_a_right_and_a_wrong_consumer() {
             round_trip_with::<T>(ctx, n, |src, dst| reverse_in_place(ctx, src, dst)).unwrap();
             if n > 0 {
                 // Leaves the guards in place.
-                round_trip_with::<T>(ctx, n, |_, _| Ok(())).unwrap_err();
+                assert_fails_with(round_trip_with::<T>(ctx, n, |_, _| Ok(())), "wrong values");
             }
             if n > 1 {
                 // Leaves out the last element.
-                round_trip_with::<T>(ctx, n, |src, mut dst| {
+                let outcome = round_trip_with::<T>(ctx, n, |src, mut dst| {
                     reverse_in_place(ctx, src.slice(1..n)?, dst.slice_mut(0..n - 1)?)
-                })
-                .unwrap_err();
+                });
+                assert_fails_with(outcome, "wrong values");
             }
         }
     }
@@ -312,9 +321,59 @@ fn a_pool_with_a_free_buffer_is_refused() {
         let allocate = || drop(ctx.client().empty(4096));
         let ((), allocated) = allocated_during(ctx, allocate).unwrap();
         assert_eq!(allocated.buffers, 1);
-        assert!(matches!(
-            allocated_during(ctx, allocate),
-            Err(Error::RuntimeFailure(_))
-        ));
+        assert_fails_with(allocated_during(ctx, allocate), "a free buffer");
     });
+}
+
+/// A task that empties the pool after itself is no way around the check.
+#[test]
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "needs a GPU: enable the feature metal or cuda"
+)]
+fn a_task_that_cleans_the_pool_is_refused() {
+    let _gpu = exclusive_gpu();
+    on_a_fresh_stream(|ctx| {
+        let outcome = allocated_during(ctx, || {
+            drop(ctx.client().empty(4096));
+            ctx.client().memory_cleanup().unwrap();
+        });
+        assert_fails_with(outcome, "buffers were removed");
+        // The pool has lost count for good.
+        assert_fails_with(allocated_during(ctx, || ()), "buffers were removed");
+    });
+}
+
+/// CubeCL reads its configuration once per process, so the test runs itself again in a directory
+/// with a configuration of its own.
+#[test]
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "needs a GPU: enable the feature metal or cuda"
+)]
+fn a_disabled_pool_is_refused() {
+    const CHILD: &str = "TETRABRIDGE_TEST_DISABLED_POOL";
+    let _gpu = exclusive_gpu();
+    if std::env::var_os(CHILD).is_some() {
+        on_a_fresh_stream(|ctx| {
+            assert_fails_with(allocated_during(ctx, || ()), "switched off");
+        });
+        return;
+    }
+    let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("disabled_pool");
+    std::fs::create_dir_all(&directory).unwrap();
+    let config = "[memory]\npersistent_memory = \"disabled\"\n";
+    std::fs::write(directory.join("cubecl.toml"), config).unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "a_disabled_pool_is_refused"])
+        .current_dir(directory)
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let output = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && output.contains("1 passed"),
+        "{}\n{output}",
+        child.status
+    );
 }
