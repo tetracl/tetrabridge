@@ -85,16 +85,17 @@ fn m2_guards_preserved() {
         let mut adapter = Adapter::attach(&ctx).unwrap();
         adapter.prepare_reverse(n).unwrap();
         for capacity in [offset + n + 1, 32] {
-            let mut src = Buffer::<T>::guarded(&ctx, n, n).unwrap();
+            let range = offset..offset + n;
+            let mut src = Buffer::<T>::guarded(&ctx, capacity, capacity).unwrap();
             let mut dst = Buffer::<T>::guarded(&ctx, capacity, capacity).unwrap();
-            src.write_sequence(0..n).unwrap();
+            src.write_sequence(range.clone()).unwrap();
             lend(&src, &mut dst, |src, mut dst| {
-                adapter.reverse(src, dst.slice_mut(offset..offset + n)?)
+                adapter.reverse(src.slice(range.clone())?, dst.slice_mut(range.clone())?)
             })
             .unwrap();
 
             let mut expected = vec![T::from_int(GUARD); capacity];
-            for (i, value) in expected[offset..offset + n].iter_mut().enumerate() {
+            for (i, value) in expected[range].iter_mut().enumerate() {
                 *value = T::from_int((n - i) as i64);
             }
             assert_eq!(dst.read_bits().unwrap(), T::as_bytes(&expected));

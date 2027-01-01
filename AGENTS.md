@@ -167,7 +167,7 @@ both together.
 
 `integration/` is a workspace of its own, which `full` does not build. CI checks
 its formatting, runs Clippy and its host tests, and compiles its GPU tests for
-CUDA. After a change there, or of `tetrabridge`, run its tests on Metal by hand too.
+CUDA. The GPU runs are by hand, as part of `milestone`.
 
 The main branch is protected and takes changes only through pull
 requests whose CI passes and which are up to date with it. If a branch is behind,

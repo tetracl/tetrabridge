@@ -8,6 +8,9 @@ use tetrabridge::Context;
 
 /// Print the record of this process to the standard error output, once. The test harness does not
 /// capture it, so it also shows when the tests pass.
+///
+/// # Panics
+/// If git cannot tell the commit of this checkout: a run without it is no evidence.
 pub fn print_once(ctx: &Context) {
     static PRINTED: Once = Once::new();
     PRINTED.call_once(|| {
@@ -28,7 +31,7 @@ pub fn print_once(ctx: &Context) {
 
 /// The commit of this checkout, with `-dirty` if a tracked file differs from it.
 fn tetrabridge_revision() -> String {
-    Command::new("git")
+    let output = Command::new("git")
         .args(["-C", env!("CARGO_MANIFEST_DIR")])
         .args([
             "describe",
@@ -38,12 +41,13 @@ fn tetrabridge_revision() -> String {
             "--exclude=*",
         ])
         .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map_or_else(
-            || "unknown (no git checkout)".into(),
-            |output| String::from_utf8_lossy(&output.stdout).trim().into(),
-        )
+        .expect("git is needed to record the revision of this checkout");
+    assert!(
+        output.status.success(),
+        "no revision of this checkout to record: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().into()
 }
 
 /// The git commit of a package in the lock file, or its version if it is from a registry.
