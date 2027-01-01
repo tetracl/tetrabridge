@@ -1,26 +1,18 @@
 //! The producer, the exchange with reference consumers, and the allocation check, without Tetraleaf.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::time::{Duration, Instant};
+
 use cubecl::prelude::*;
 use cubecl::server::Handle;
 use tetrabridge::{BufferView, BufferViewMut, Context, Error, validate_pair};
 use tetrabridge_integration::allocations::{Allocated, allocated_during};
-use tetrabridge_integration::device::{exclusive_gpu, gpu_client};
+use tetrabridge_integration::device::{exclusive_gpu, gpu_context};
 use tetrabridge_integration::producer::{Buffer, Element, GUARD, lend};
-use tetrabridge_integration::round_trip_with;
+use tetrabridge_integration::{LENGTHS, for_each_type, round_trip_with};
 
-const LENGTHS: [usize; 6] = [0, 1, 15, 16, 17, 101];
 /// A length at which a copy of the data is far larger than any buffer CubeCL could need itself.
 const LARGE: usize = 1 << 16;
-
-/// Run `$check::<T>($args)` for each test type of the device.
-macro_rules! for_each_type {
-    ($check:ident($($arg:expr),*)) => {
-        $check::<f32>($($arg),*);
-        $check::<u32>($($arg),*);
-        #[cfg(feature = "cuda")]
-        $check::<f64>($($arg),*);
-    };
-}
 
 /// `dst[i] = src[len - 1 - i]`, each counted from its offset.
 #[cube(launch)]
@@ -115,7 +107,7 @@ fn reverse_through_a_copy<T: Element>(
 /// Run `check` on a thread of its own, whose CubeCL stream has memory pools of its own.
 fn on_a_fresh_stream(check: impl FnOnce(&Context) + Send) {
     std::thread::scope(|scope| {
-        let check = scope.spawn(|| check(&Context::from_cubecl(gpu_client())));
+        let check = scope.spawn(|| check(&gpu_context()));
         if let Err(panic) = check.join() {
             std::panic::resume_unwind(panic);
         }
@@ -164,8 +156,8 @@ fn check_kernels<T: Element>(ctx: &Context) {
 )]
 fn producer_kernels_write_exactly_their_range() {
     let _gpu = exclusive_gpu();
-    let ctx = Context::from_cubecl(gpu_client());
-    for_each_type!(check_kernels(&ctx));
+    let ctx = gpu_context();
+    for_each_type!(T => check_kernels::<T>(&ctx));
 
     let mut buffer = Buffer::<u32>::guarded(&ctx, 17, 32).unwrap();
     let before = buffer.read_bits().unwrap();
@@ -185,23 +177,29 @@ fn producer_kernels_write_exactly_their_range() {
 fn round_trip_finds_a_right_and_a_wrong_consumer() {
     fn check<T: Element>(ctx: &Context) {
         for n in LENGTHS.into_iter().chain([LARGE]) {
-            round_trip_with::<T>(ctx, n, |src, dst| reverse_in_place(ctx, src, dst)).unwrap();
+            // SAFETY: here and below, `reverse_in_place` passes the handles to one launch on this
+            // thread, which stays inside the views, and keeps none. The other consumer does nothing.
+            unsafe { round_trip_with::<T>(ctx, n, |src, dst| reverse_in_place(ctx, src, dst)) }
+                .unwrap();
             if n > 0 {
                 // Leaves the guards in place.
-                assert_fails_with(round_trip_with::<T>(ctx, n, |_, _| Ok(())), "wrong values");
+                let outcome = unsafe { round_trip_with::<T>(ctx, n, |_, _| Ok(())) };
+                assert_fails_with(outcome, "wrong values");
             }
             if n > 1 {
                 // Leaves out the last element.
-                let outcome = round_trip_with::<T>(ctx, n, |src, mut dst| {
-                    reverse_in_place(ctx, src.slice(1..n)?, dst.slice_mut(0..n - 1)?)
-                });
+                let outcome = unsafe {
+                    round_trip_with::<T>(ctx, n, |src, mut dst| {
+                        reverse_in_place(ctx, src.slice(1..n)?, dst.slice_mut(0..n - 1)?)
+                    })
+                };
                 assert_fails_with(outcome, "wrong values");
             }
         }
     }
     let _gpu = exclusive_gpu();
-    let ctx = Context::from_cubecl(gpu_client());
-    for_each_type!(check(&ctx));
+    let ctx = gpu_context();
+    for_each_type!(T => check::<T>(&ctx));
 }
 
 /// `Context::sync` does not report such a kernel, so the producer has to ask for its buffers.
@@ -212,10 +210,10 @@ fn round_trip_finds_a_right_and_a_wrong_consumer() {
 )]
 fn producer_finds_a_kernel_that_failed_to_launch() {
     let _gpu = exclusive_gpu();
-    let ctx = Context::from_cubecl(gpu_client());
+    let ctx = gpu_context();
     let src = Buffer::<u32>::guarded(&ctx, 16, 16).unwrap();
     let mut dst = Buffer::<u32>::guarded(&ctx, 16, 16).unwrap();
-    let outcome = lend(&src, &mut dst, |src, mut dst| {
+    let consumer = |src: BufferView<'_, u32>, mut dst: BufferViewMut<'_, u32>| {
         let (src, dst) = (src.binding()?, dst.binding_mut()?);
         // SAFETY: as in `reverse_in_place`. No device has cubes of this size, so nothing runs.
         unsafe {
@@ -231,7 +229,9 @@ fn producer_finds_a_kernel_that_failed_to_launch() {
             );
         }
         ctx.sync()
-    });
+    };
+    // SAFETY: it passes the handles to one launch on this thread and keeps none.
+    let outcome = unsafe { lend(&src, &mut dst, consumer) };
     assert!(
         matches!(outcome, Err(Error::RuntimeFailure(_))),
         "{outcome:?}"
@@ -239,8 +239,71 @@ fn producer_finds_a_kernel_that_failed_to_launch() {
     assert_eq!(ctx.sync(), Ok(()), "the context itself has not failed");
 }
 
+/// Keeps the device busy.
+#[cube(launch)]
+fn spin(out: &mut [u32], rounds: u32) {
+    let mut x = out[ABSOLUTE_POS];
+    for i in 0..rounds {
+        x = x * 1664525u32 + i;
+    }
+    out[ABSOLUTE_POS] = x;
+}
+
+/// The time of `lend` when its consumer panics after a long launch, and of a wait after that.
+#[test]
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "needs a GPU: enable the feature metal or cuda"
+)]
+fn lend_waits_for_a_consumer_that_panics() {
+    let _gpu = exclusive_gpu();
+    let ctx = gpu_context();
+    let src = Buffer::<u32>::guarded(&ctx, 64, 64).unwrap();
+    let mut dst = Buffer::<u32>::guarded(&ctx, 64, 64).unwrap();
+    let mut timed = |rounds: u32, panics: bool| {
+        let consumer = |_: BufferView<'_, u32>, mut dst: BufferViewMut<'_, u32>| {
+            let dst = dst.binding_mut()?;
+            // SAFETY: as in `reverse_in_place`, with one of the 64 elements for each unit.
+            let out = unsafe { BufferArg::from_raw_parts(dst.kernel_handle(), dst.binding_len()) };
+            let count = CubeCount::Static(1, 1, 1);
+            spin::launch(ctx.client(), count, CubeDim::new_1d(64), out, rounds);
+            assert!(!panics, "the consumer panics");
+            Ok(())
+        };
+        let start = Instant::now();
+        // SAFETY: it passes the handle to one launch on this thread and keeps none.
+        let lent = || unsafe { lend(&src, &mut dst, consumer) };
+        let outcome = catch_unwind(AssertUnwindSafe(lent));
+        assert_eq!(outcome.is_err(), panics);
+        start.elapsed()
+    };
+    // The first launch also compiles the kernel.
+    timed(1, false);
+    let long = Duration::from_millis(200);
+    let (rounds, expected) = (20..31)
+        .map(|power| {
+            // The shorter of two times, because a delay from outside makes a time longer.
+            let times = [(); 2].map(|()| timed(1 << power, false));
+            (1 << power, times[0].min(times[1]))
+        })
+        .find(|(_, time)| *time >= long)
+        .expect("a kernel that runs long enough");
+
+    let lent = timed(rounds, true);
+    let start = Instant::now();
+    ctx.sync().unwrap();
+    let after = start.elapsed();
+    assert!(
+        lent >= expected / 2 && after <= expected / 4,
+        "lend took {lent:?} and the wait after it {after:?}, without a panic {expected:?}"
+    );
+}
+
 /// What the first call of `consumer` allocates. What it returns is kept until the count is taken.
-fn allocated_by<T: Element, R: Send>(
+///
+/// # Safety
+/// As for [`lend`].
+unsafe fn allocated_by<T: Element, R: Send>(
     ctx: &Context,
     n: usize,
     consumer: impl FnOnce(BufferView<'_, T>, BufferViewMut<'_, T>) -> Result<R, Error> + Send,
@@ -250,10 +313,13 @@ fn allocated_by<T: Element, R: Send>(
     src.write_sequence(0..n).unwrap();
     let exchange = || {
         let mut kept = None;
-        lend(&src, &mut dst, |src, dst| {
-            kept = Some(consumer(src, dst)?);
-            Ok(())
-        })?;
+        // SAFETY: the caller vouches for `consumer`.
+        unsafe {
+            lend(&src, &mut dst, |src, dst| {
+                kept = Some(consumer(src, dst)?);
+                Ok(())
+            })
+        }?;
         Ok::<_, Error>(kept)
     };
     let (kept, allocated) = allocated_during(ctx, exchange).unwrap();
@@ -270,8 +336,10 @@ fn a_consumer_that_copies_nothing_allocates_nothing() {
     fn check<T: Element>() {
         on_a_fresh_stream(|ctx| {
             for n in LENGTHS.into_iter().chain([LARGE]) {
-                let allocated =
-                    allocated_by::<T, _>(ctx, n, |src, dst| reverse_in_place(ctx, src, dst));
+                // SAFETY: as in `round_trip_finds_a_right_and_a_wrong_consumer`.
+                let allocated = unsafe {
+                    allocated_by::<T, _>(ctx, n, |src, dst| reverse_in_place(ctx, src, dst))
+                };
                 let none = Allocated {
                     buffers: 0,
                     bytes: 0,
@@ -281,7 +349,7 @@ fn a_consumer_that_copies_nothing_allocates_nothing() {
         });
     }
     let _gpu = exclusive_gpu();
-    for_each_type!(check());
+    for_each_type!(T => check::<T>());
 }
 
 /// The counter-test: a replacement buffer is found, whether the consumer keeps or drops it.
@@ -295,10 +363,14 @@ fn a_replacement_buffer_is_found() {
         for n in [1, 17, 101, LARGE] {
             for keep in [true, false] {
                 on_a_fresh_stream(|ctx| {
-                    let allocated = allocated_by::<T, _>(ctx, n, |src, dst| {
-                        let copy = reverse_through_a_copy(ctx, src, dst)?;
-                        Ok(keep.then_some(copy))
-                    });
+                    // SAFETY: the two launches of `reverse_through_a_copy` are on this thread and
+                    // stay inside the views. It keeps the handle of its own buffer only.
+                    let allocated = unsafe {
+                        allocated_by::<T, _>(ctx, n, |src, dst| {
+                            let copy = reverse_through_a_copy(ctx, src, dst)?;
+                            Ok(keep.then_some(copy))
+                        })
+                    };
                     assert_eq!(allocated.buffers, 1, "length {n}, kept: {keep}");
                     assert!(allocated.bytes >= (n * T::BYTE_SIZE) as u64);
                 });
@@ -306,7 +378,7 @@ fn a_replacement_buffer_is_found() {
         }
     }
     let _gpu = exclusive_gpu();
-    for_each_type!(check());
+    for_each_type!(T => check::<T>());
 }
 
 /// A dropped buffer stays in the pool, and the next measurement could miss its second use.

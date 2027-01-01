@@ -2,31 +2,12 @@
 
 use std::process::Command;
 
-use tetrabridge::{Context, Error};
+use tetrabridge::Error;
 use tetrabridge_integration::allocations::{Allocated, allocated_during};
-use tetrabridge_integration::device::{exclusive_gpu, gpu_client};
+use tetrabridge_integration::device::{exclusive_gpu, gpu_context};
 use tetrabridge_integration::producer::{Buffer, Element, GUARD, lend};
 use tetrabridge_integration::tetraleaf::{Adapter, DeviceElement};
-use tetrabridge_integration::{record, round_trip};
-
-const LENGTHS: [usize; 6] = [0, 1, 15, 16, 17, 101];
-
-/// A new context on the GPU. The first one also prints what the run was made with.
-fn gpu_context() -> Context {
-    let ctx = Context::from_cubecl(gpu_client());
-    record::print_once(&ctx);
-    ctx
-}
-
-/// Run `$check::<T>()` for each test type of the device.
-macro_rules! for_each_type {
-    ($check:ident) => {
-        $check::<f32>();
-        $check::<u32>();
-        #[cfg(feature = "cuda")]
-        $check::<f64>();
-    };
-}
+use tetrabridge_integration::{LENGTHS, for_each_type, round_trip};
 
 #[test]
 fn m2_single_cubecl_runtime() {
@@ -81,28 +62,35 @@ fn m2_round_trip() {
 fn m2_guards_preserved() {
     fn check<T: Element + DeviceElement>() {
         let (offset, n) = (3, 17);
+        // Another offset and other values around the input, so that a kernel that mixes up the two
+        // ranges, or copies more than its own, leaves a wrong value.
+        let input = 5;
         let ctx = gpu_context();
         let mut adapter = Adapter::attach(&ctx).unwrap();
         adapter.prepare_reverse(n).unwrap();
-        for capacity in [offset + n + 1, 32] {
-            let range = offset..offset + n;
+        for capacity in [input + n + 1, 32] {
+            let (from, to) = (input..input + n, offset..offset + n);
             let mut src = Buffer::<T>::guarded(&ctx, capacity, capacity).unwrap();
             let mut dst = Buffer::<T>::guarded(&ctx, capacity, capacity).unwrap();
-            src.write_sequence(range.clone()).unwrap();
-            lend(&src, &mut dst, |src, mut dst| {
-                adapter.reverse(src.slice(range.clone())?, dst.slice_mut(range.clone())?)
-            })
+            src.write_sequence(0..capacity).unwrap();
+            src.write_sequence(from.clone()).unwrap();
+            // SAFETY: `Adapter::reverse` keeps to the rules of `lend`, see `round_trip`.
+            unsafe {
+                lend(&src, &mut dst, |src, mut dst| {
+                    adapter.reverse(src.slice(from)?, dst.slice_mut(to.clone())?)
+                })
+            }
             .unwrap();
 
             let mut expected = vec![T::from_int(GUARD); capacity];
-            for (i, value) in expected[range].iter_mut().enumerate() {
+            for (i, value) in expected[to].iter_mut().enumerate() {
                 *value = T::from_int((n - i) as i64);
             }
             assert_eq!(dst.read_bits().unwrap(), T::as_bytes(&expected));
         }
     }
     let _gpu = exclusive_gpu();
-    for_each_type!(check);
+    for_each_type!(T => check::<T>());
 }
 
 #[test]
@@ -121,14 +109,15 @@ fn m2_foreign_context_launches_nothing() {
             let mut dst = Buffer::<T>::guarded(dst_ctx, n, n).unwrap();
             src.write_sequence(0..n).unwrap();
             let (before, bits) = (adapter.counters(), dst.read_bits().unwrap());
-            let outcome = lend(&src, &mut dst, |src, dst| adapter.reverse(src, dst));
+            // SAFETY: `Adapter::reverse` keeps to the rules of `lend`, see `round_trip`.
+            let outcome = unsafe { lend(&src, &mut dst, |src, dst| adapter.reverse(src, dst)) };
             assert_eq!(outcome, Err(Error::WrongContext));
             assert_eq!(adapter.counters(), before);
             assert_eq!(dst.read_bits().unwrap(), bits);
         }
     }
     let _gpu = exclusive_gpu();
-    for_each_type!(check);
+    for_each_type!(T => check::<T>());
 }
 
 #[test]
@@ -149,7 +138,8 @@ fn m2_no_replacement_buffers() {
             src.write_sequence(0..n).unwrap();
             let before = adapter.counters();
             let (outcome, allocated) = allocated_during(&ctx, || {
-                lend(&src, &mut dst, |src, dst| adapter.reverse(src, dst))
+                // SAFETY: `Adapter::reverse` keeps to the rules of `lend`, see `round_trip`.
+                unsafe { lend(&src, &mut dst, |src, dst| adapter.reverse(src, dst)) }
             })
             .unwrap();
             outcome.unwrap();
@@ -174,5 +164,5 @@ fn m2_no_replacement_buffers() {
         }
     }
     let _gpu = exclusive_gpu();
-    for_each_type!(check);
+    for_each_type!(T => check::<T>());
 }
