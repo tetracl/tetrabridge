@@ -31,8 +31,9 @@ pub enum Error {
     /// The length of a view does not fit the operation.
     ///
     /// An adapter reports the first view that does not fit, the input before the output. If the
-    /// operation has no length of its own, the input sets it. This crate does not check lengths
-    /// itself, because a kernel may have an input and an output of different lengths.
+    /// operation has no length of its own, the input sets it. [`validate_pair`](crate::validate_pair)
+    /// does not compare the lengths, because a kernel may have an input and an output of different
+    /// lengths.
     WrongLength {
         /// Number of elements that the operation needs.
         expected: usize,

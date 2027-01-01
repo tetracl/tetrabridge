@@ -13,6 +13,8 @@
 //!   in [`Counts::largest_arguments`].
 //! - On CUDA a launch with a dynamic cube count reads that count back. This is no read either, but
 //!   one of [`Counts::dynamic_launches`].
+//! - Launches that CubeCL replays from a captured graph.
+//! - A read by `Client::read_lazy` whose bytes are first used after the task. CubeCL starts it then.
 
 use std::any::TypeId;
 use std::collections::HashMap;
@@ -91,7 +93,7 @@ pub fn counted_during<R>(ctx: &Context, task: impl FnOnce() -> R) -> Result<(R, 
 ///
 /// It passes every call on unchanged. That includes the methods for which the traits have a default:
 /// without them here, a call would end in the default and not reach the server of `R`. The compiler
-/// does not find a missing one, so read the three traits again at each update of CubeCL.
+/// does not find a missing one, so read the four traits again at each update of CubeCL.
 pub struct Counting<R: Runtime> {
     server: R::Server,
     counts: Shared,
