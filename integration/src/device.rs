@@ -3,6 +3,9 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use cubecl::client::Client;
+use tetrabridge::Context;
+
+use crate::record;
 
 /// Let one test at a time use the GPU.
 pub fn exclusive_gpu() -> MutexGuard<'static, ()> {
@@ -10,12 +13,20 @@ pub fn exclusive_gpu() -> MutexGuard<'static, ()> {
     GPU.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A client of the first CUDA device or the default Metal device.
+/// A new context on the first CUDA device or the default Metal device. The first one of a process
+/// also prints what the run was made with.
 ///
 /// # Panics
-/// Without the feature `metal` or `cuda`, or without a GPU: a missing GPU is never a pass.
+/// - Without the feature `metal` or `cuda`, or without a GPU: a missing GPU is never a pass.
+/// - If git cannot tell the revision of this checkout.
 #[must_use]
-pub fn gpu_client() -> Client {
+pub fn gpu_context() -> Context {
+    let ctx = Context::from_cubecl(gpu_client());
+    record::print_once(&ctx);
+    ctx
+}
+
+fn gpu_client() -> Client {
     #[cfg(feature = "cuda")]
     {
         cubecl::Device::cuda(0)

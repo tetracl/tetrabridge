@@ -17,6 +17,27 @@ use tetrabridge::{BufferView, BufferViewMut, Context, Error};
 
 use producer::{Buffer, Element, lend};
 
+/// The lengths of the exchange in design section 6.
+pub const LENGTHS: [usize; 6] = [0, 1, 15, 16, 17, 101];
+
+/// Evaluate an expression for each test type of the device, design section 3, under the name `$t`.
+#[macro_export]
+macro_rules! for_each_type {
+    ($t:ident => $check:expr) => {{
+        type $t = f32;
+        $check;
+    }
+    {
+        type $t = u32;
+        $check;
+    }
+    #[cfg(feature = "cuda")]
+    {
+        type $t = f64;
+        $check;
+    }};
+}
+
 /// The exchange for every test type of design section 3, with Tetraleaf as the consumer.
 ///
 /// # Errors
@@ -24,19 +45,23 @@ use producer::{Buffer, Element, lend};
 pub fn round_trip(ctx: &Context, n: usize) -> Result<(), Error> {
     let mut adapter = tetraleaf::Adapter::attach(ctx)?;
     adapter.prepare_reverse(n)?;
-    round_trip_with::<f32>(ctx, n, |src, dst| adapter.reverse(src, dst))?;
-    round_trip_with::<u32>(ctx, n, |src, dst| adapter.reverse(src, dst))?;
-    #[cfg(feature = "cuda")]
-    round_trip_with::<f64>(ctx, n, |src, dst| adapter.reverse(src, dst))?;
+    // SAFETY: `Adapter::reverse` passes the handles to one launch on this thread and keeps none,
+    // and Tetraleaf's gather stays inside the views.
+    for_each_type!(T => unsafe {
+        round_trip_with::<T>(ctx, n, |src, dst| adapter.reverse(src, dst))
+    }?);
     Ok(())
 }
 
 /// Produce `i + 1`, let `reverse` write it backwards into a second allocation, double that on the
 /// device, and compare each bit with `2 * (n - i)`. Exact and padded storage, `n` elements each.
 ///
+/// # Safety
+/// `reverse` must be a consumer that [`lend`] allows.
+///
 /// # Errors
 /// As for [`round_trip`].
-pub fn round_trip_with<T: Element>(
+pub unsafe fn round_trip_with<T: Element>(
     ctx: &Context,
     n: usize,
     mut reverse: impl FnMut(BufferView<'_, T>, BufferViewMut<'_, T>) -> Result<(), Error>,
@@ -45,7 +70,8 @@ pub fn round_trip_with<T: Element>(
         let mut src = Buffer::<T>::guarded(ctx, n, capacity)?;
         let mut dst = Buffer::<T>::guarded(ctx, n, capacity)?;
         src.write_sequence(0..n)?;
-        lend(&src, &mut dst, &mut reverse)?;
+        // SAFETY: the caller vouches for `reverse`.
+        unsafe { lend(&src, &mut dst, &mut reverse) }?;
         dst.double(0..n)?;
 
         let mut expected = vec![T::from_int(producer::GUARD); capacity];
