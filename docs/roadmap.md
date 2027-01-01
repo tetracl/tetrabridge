@@ -52,7 +52,7 @@ Acceptance:
 
 - The combined fixture resolves exactly one cubecl-runtime version after Tetraloma M26.
 - Two Tetraloma aliases exported separately report the same allocation ID.
-- A Tetraloma native CPU buffer returns an unsupported-binding error before any GPU launch.
+- A Tetraloma native CPU buffer returns Tetraloma's `UnsupportedBackend` error before any GPU launch (ADR-0003).
 - The Tetraloma producer round trip returns exactly 2 * (n - i) at lengths 0, 1, 15, 16, 17 and 101 for every test type in section 3.
 - The measured exchange records zero host uploads and zero host downloads across all participants.
 - Both GPU bindings refer to the supplied allocation roots for the offset-3, length-17 fixture.
