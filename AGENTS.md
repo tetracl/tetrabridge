@@ -153,7 +153,7 @@ stated reason.
 | --- | --- |
 | quick | `cargo test -p tetrabridge --lib --tests` |
 | full | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --all-targets && cargo test --workspace --doc` |
-| milestone | `full` on host, plus `cargo test -p tetrabridge-gpu-tests --test accept_gpu --features metal`, `cargo clippy --locked --manifest-path integration/Cargo.toml --all-targets --features metal -- -D warnings` and `cargo test --locked --manifest-path integration/Cargo.toml --features metal` on local Mac Metal (outside the sandbox), and `cargo test -p tetrabridge-gpu-tests --test accept_gpu --features cuda` and `cargo test --locked --manifest-path integration/Cargo.toml --features cuda` on `a4000` |
+| milestone | `full` on host, plus `cargo clippy -p tetrabridge-gpu-tests --all-targets --features metal -- -D warnings`, `cargo test -p tetrabridge-gpu-tests --test accept_gpu --features metal`, `cargo clippy --locked --manifest-path integration/Cargo.toml --all-targets --features metal -- -D warnings` and `cargo test --locked --manifest-path integration/Cargo.toml --features metal` on local Mac Metal (outside the sandbox), and `cargo test -p tetrabridge-gpu-tests --test accept_gpu --features cuda` and `cargo test --locked --manifest-path integration/Cargo.toml --features cuda` on `a4000` |
 
 If a tier is not filled in, stop and ask. Do not invent the checks.
 
